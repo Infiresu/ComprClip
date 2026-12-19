@@ -34,6 +34,7 @@ namespace GameClips {
   public string Note{get{return Folder?Dir:J.Note;}}
   public event PropertyChangedEventHandler PropertyChanged;
   public void Refresh(){if(PropertyChanged!=null)PropertyChanged(this,new PropertyChangedEventArgs(""));}
+  public void RefreshPreview(){if(PropertyChanged!=null){PropertyChanged(this,new PropertyChangedEventArgs("Duration"));if(!Folder)PropertyChanged(this,new PropertyChangedEventArgs("Thumb"));}}
   IComparable Key(string key){
    switch(key){
     case "Duration":return Seconds;case "Before":return Bytes;case "After":return Result;case "Saving":return Percent;

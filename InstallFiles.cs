@@ -27,6 +27,17 @@ namespace GameClips {
    if(!File.Exists(manifest))throw new IOException("Папка не принадлежит установщику ComprClip: "+folder);
    return File.ReadAllLines(manifest).Where(x=>!String.IsNullOrWhiteSpace(x)).Select(x=>SafePath(folder,x)).Concat(new[]{manifest}).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
   }
+  internal static void RemoveTracked(string folder,string except=null){
+   var paths=Manifest(folder);var dirs=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+   foreach(var path in paths){
+    if(except!=null&&(path.Equals(except,StringComparison.OrdinalIgnoreCase)||path.Equals(Path.Combine(folder,"installed.txt"),StringComparison.OrdinalIgnoreCase)))continue;
+    if(File.Exists(path))File.Delete(path);
+    for(string dir=Path.GetDirectoryName(path);dir!=null&&IsInside(dir,folder);dir=Path.GetDirectoryName(dir))dirs.Add(dir);
+   }
+   foreach(var dir in dirs.OrderByDescending(x=>x.Length))
+    try{if(Directory.Exists(dir))Directory.Delete(dir);}catch(IOException){}
+   if(except==null)try{Directory.Delete(folder);}catch(IOException){}
+  }
   internal static void WaitForParent(string[] args,Action<string> status){
    int id;
    if(args.Length!=2||args[0]!="/update"||!Int32.TryParse(args[1],out id)||id<=0)return;
@@ -104,9 +115,7 @@ namespace GameClips {
      // Installation is already committed. Old files may still be locked by antivirus.
      // A cleanup error must not report the new installation as failed.
      try{
-      var paths=Manifest(prev);
-      foreach(var path in paths)if(File.Exists(path))File.Delete(path);
-      foreach(var dir in new[]{"bin","fonts",""})try{Directory.Delete(Path.Combine(prev,dir));}catch(IOException){}
+      RemoveTracked(prev);
      }catch(Exception e){Log("Не удалось очистить предыдущую установку "+prev+": "+e);}
     }
    }finally{

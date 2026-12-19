@@ -3,7 +3,7 @@
  <DockPanel Margin="18,6,6,0" Height="42" Background="Transparent">
   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Name="WindowButtons"/>
   <StackPanel Name="TitleBar" Orientation="Horizontal" Background="Transparent">
-   <Image Width="26" Height="26" Name="Logo"/><TextBlock Margin="10,0" VerticalAlignment="Center" FontWeight="SemiBold">ComprClip <Run Foreground="#A7ACBD">  0.5.1</Run></TextBlock>
+   <Image Width="26" Height="26" Name="Logo"/><TextBlock Margin="10,0" VerticalAlignment="Center" FontWeight="SemiBold">ComprClip <Run Foreground="#A7ACBD">  0.5.2</Run></TextBlock>
   </StackPanel>
  </DockPanel>
  <DockPanel Grid.Row="1" Margin="26,16,19,15">
@@ -13,10 +13,25 @@
  <WrapPanel Name="Actions" Grid.Row="2" Margin="24,0,15,7"/>
  <Border Grid.Row="3" Margin="24,0" Background="#0CFFFFFF" CornerRadius="18" BorderThickness="1" BorderBrush="#16FFFFFF" Padding="8">
  <Grid>
- <DataGrid Name="List" AutoGenerateColumns="False" CanUserReorderColumns="False" CanUserAddRows="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="None" Background="Transparent" BorderThickness="0" Foreground="White" RowHeight="56" ColumnHeaderHeight="40" VirtualizingPanel.ScrollUnit="Pixel" SelectionMode="Extended" SelectionUnit="FullRow">
+ <DataGrid Name="List" AutoGenerateColumns="False" CanUserReorderColumns="False" CanUserAddRows="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="None" Background="Transparent" BorderThickness="0" Foreground="White" RowHeight="56" ColumnHeaderHeight="40" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.CacheLength="1,1" VirtualizingPanel.CacheLengthUnit="Page" EnableRowVirtualization="True" SelectionMode="Extended" SelectionUnit="FullRow">
  <DataGrid.Resources>
  <Style TargetType="DataGridColumnHeader">
- <Setter Property="Background" Value="#25273A"/><Setter Property="Foreground" Value="#DEDDE7"/><Setter Property="Padding" Value="9,0"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Cursor" Value="Hand"/>
+ <Setter Property="Background" Value="#25273A"/><Setter Property="Foreground" Value="#A6A9B9"/><Setter Property="Padding" Value="9,0"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Cursor" Value="Hand"/>
+ <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="DataGridColumnHeader">
+ <Grid Background="{TemplateBinding Background}">
+ <DockPanel Margin="{TemplateBinding Padding}" VerticalAlignment="Center">
+ <TextBlock Name="SortArrow" Text="▲" DockPanel.Dock="Right" FontSize="10" VerticalAlignment="Center" Margin="4,0,0,0" Visibility="Collapsed"/>
+ <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
+ </DockPanel>
+ <Thumb Name="PART_LeftHeaderGripper" Width="6" HorizontalAlignment="Left" Cursor="SizeWE"><Thumb.Template><ControlTemplate><Border Background="Transparent"/></ControlTemplate></Thumb.Template></Thumb>
+ <Thumb Name="PART_RightHeaderGripper" Width="6" HorizontalAlignment="Right" Cursor="SizeWE"><Thumb.Template><ControlTemplate><Border Background="Transparent"/></ControlTemplate></Thumb.Template></Thumb>
+ </Grid>
+ <ControlTemplate.Triggers>
+ <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#303247"/></Trigger>
+ <Trigger Property="SortDirection" Value="Ascending"><Setter Property="Foreground" Value="#FFFFFF"/><Setter TargetName="SortArrow" Property="Visibility" Value="Visible"/></Trigger>
+ <Trigger Property="SortDirection" Value="Descending"><Setter Property="Foreground" Value="#FFFFFF"/><Setter TargetName="SortArrow" Property="Visibility" Value="Visible"/><Setter TargetName="SortArrow" Property="Text" Value="▼"/></Trigger>
+ </ControlTemplate.Triggers>
+ </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style TargetType="DataGridRow"><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#EBEBEF"/>
  <Style.Triggers>
@@ -25,14 +40,14 @@
  <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#484F60CF"/></Trigger>
  </Style.Triggers></Style>
  <Style TargetType="DataGridCell"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="#F0F0FA"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
- <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="DataGridCell"><ContentPresenter Margin="9,0" VerticalAlignment="Center"/></ControlTemplate></Setter.Value></Setter>
+ <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="DataGridCell"><Border Background="{TemplateBinding Background}"><ContentPresenter Margin="9,0" VerticalAlignment="Center"/></Border></ControlTemplate></Setter.Value></Setter>
  </Style>
  </DataGrid.Resources>
  <DataGrid.Columns>
  <DataGridTemplateColumn Header="Папка / клип" Width="2.6*" MinWidth="285" SortMemberPath="Name" CanUserSort="True">
  <DataGridTemplateColumn.CellTemplate><DataTemplate>
  <DockPanel Margin="{Binding Indent}" ToolTip="{Binding FileName}">
- <TextBlock Text="{Binding Arrow}" Tag="fold" Cursor="Hand" Background="Transparent" Width="22" VerticalAlignment="Center" FontSize="18" Foreground="#FFDA62"/>
+ <TextBlock Text="{Binding Arrow}" Tag="fold" Cursor="Hand" Background="Transparent" Width="22" VerticalAlignment="Stretch" TextAlignment="Center" Padding="0,14,0,0" FontSize="18" Foreground="#FFDA62"/>
  <Grid Width="66" Height="38" Margin="0,0,12,0"><Border CornerRadius="7" Background="#26000000"/><TextBlock FontFamily="Segoe MDL2 Assets" FontSize="20" Text="{Binding Symbol}" Foreground="#FFDA62" VerticalAlignment="Center" HorizontalAlignment="Center"/><Image Source="{Binding Thumb}" Stretch="Uniform"/></Grid>
  <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
  </DockPanel>

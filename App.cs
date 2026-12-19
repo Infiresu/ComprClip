@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Threading;
 using System.Windows.Data;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Threading;
 using System.Threading.Tasks;
@@ -37,6 +38,10 @@ namespace GameClips {
   string sort;
   CancellationTokenSource cancel,preview;
   List<Row> tree;
+  Dictionary<Job,Row> jobRows=new Dictionary<Job,Row>();
+  Dictionary<string,Row> dirRows=new Dictionary<string,Row>(StringComparer.OrdinalIgnoreCase);
+  Row selectionAnchor;
+  bool playingPreview;
   HashSet<string> folded=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   Dictionary<Job,object> pictures=new Dictionary<Job,object>();
   List<Row> Selected(){return grid.SelectedItems.Cast<Row>().ToList();}
@@ -48,11 +53,15 @@ namespace GameClips {
   void Error(string s){MessageBox.Show(this,s,"ComprClip",MessageBoxButton.OK,MessageBoxImage.Warning);}
   void Save(){Core.Save(q);}
   public MainForm(){
-   Title="ComprClip 0.5.1";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
+   Title="ComprClip 0.5.2";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
    using(var stream=Resource("Main"))Content=root=(Grid)XamlReader.Load(stream);
    Get<Image>("Logo").Source=Icon;
    var w=Get<StackPanel>("WindowButtons").Children;
-   w.Add(Btn("—",()=>WindowState=WindowState.Minimized));w.Add(Btn("□",Maximize));w.Add(Btn("✕",Close));
+   w.Add(settings=TitleButton("\uE713","Настройки",Preferences));
+   w.Add(TitleButton("\uE921","Свернуть",()=>WindowState=WindowState.Minimized));
+   var max=TitleButton("\uE922","Развернуть",Maximize);w.Add(max);
+   StateChanged+=(s,e)=>{max.Content=WindowState==WindowState.Maximized?"\uE923":"\uE922";max.ToolTip=WindowState==WindowState.Maximized?"Восстановить":"Развернуть";};
+   w.Add(TitleButton("\uE8BB","Закрыть",Close));
    Caption(42,Get<StackPanel>("WindowButtons"));
    grid=Get<DataGrid>("List");feedback=Get<TextBlock>("Status");progress=Get<ProgressBar>("Progress");
    available=Core.Tools();LoadPrefs();
@@ -62,7 +71,6 @@ namespace GameClips {
    }
    var t=Get<StackPanel>("Tools").Children;
    t.Add(scan=Btn("↻  Обновить",()=>Scan(q.Roots.ToArray())));
-   t.Add(settings=Btn("Настройки",Preferences));
    t.Add(add=Btn("+  Папка",Pick,true));
    var a=Get<WrapPanel>("Actions").Children;
    a.Add(run=Btn("Сжать клип",()=>Work(Files(),false,false)));
@@ -76,8 +84,7 @@ namespace GameClips {
    Column("Экономия","Saving",105);Column("Состояние","State",135);Column("Детали","Note",185);
    grid.Sorting+=(s,e)=>{e.Handled=true;if(busy)return;
     desc=sort==e.Column.SortMemberPath&&!desc;sort=e.Column.SortMemberPath;
-    foreach(var column in grid.Columns)column.SortDirection=null;
-    e.Column.SortDirection=desc?ListSortDirection.Descending:ListSortDirection.Ascending;Render();
+    Render();
    };
    grid.SelectionChanged+=(s,e)=>Buttons();
    grid.PreviewMouseLeftButtonDown+=(s,e)=>{
@@ -86,13 +93,20 @@ namespace GameClips {
     if(r.Folder&&((el!=null&&el.Tag as string=="fold")||e.ClickCount==2)){
      e.Handled=true;if(e.ClickCount==2&&el!=null&&el.Tag as string=="fold")return;
      if(!folded.Add(r.Dir))folded.Remove(r.Dir);Render();grid.SelectedItem=tree.SelectMany(x=>x.Walk(false)).First(x=>x.Dir==r.Dir);
-    }else if(!r.Folder&&e.ClickCount==2&&!busy&&Files().Count==1)Open(r.J,false);
+    }else if(!r.Folder&&e.ClickCount==2&&!busy&&Files().Count==1&&Files()[0]==r.J){e.Handled=true;Open(r.J,false);}
+    else if(Ancestor<DataGridCell>(e.OriginalSource as DependencyObject)==null){e.Handled=true;SelectRow(r);}
+    else if((Keyboard.Modifiers&ModifierKeys.Shift)==0)selectionAnchor=r;
    };
    grid.PreviewMouseRightButtonDown+=(s,e)=>{
     e.Handled=true;if(busy)return;var r=Hit(e);if(r==null)return;
-    if(!grid.SelectedItems.Contains(r)){grid.UnselectAll();grid.SelectedItem=r;}
+    if(!grid.SelectedItems.Contains(r)){grid.UnselectAll();grid.SelectedItem=r;selectionAnchor=r;}
     var jobs=Files();var m=Menu();
-    if(r.Folder){if(DirectoryRow()==null)return;Item(m,"Убрать из очереди",()=>Remove(r.Jobs,r));}
+    if(r.Folder){
+     if(Selected().Any(x=>!x.Folder))return;
+     var dirs=Selected().Select(x=>x.Dir).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+     Item(m,"Показать в проводнике",()=>RevealFolders(dirs));
+     if(DirectoryRow()!=null)Item(m,"Убрать из очереди",()=>Remove(r.Jobs,r));
+    }
     else{
      if(jobs.Count!=Selected().Count)return;
      Item(m,"Воспроизвести",()=>Open(jobs[0],false),jobs.Count==1);
@@ -108,7 +122,33 @@ namespace GameClips {
    Closing+=(s,e)=>{if(busy){e.Cancel=true;cancel.Cancel();feedback.Text="Остановка… После завершения закройте окно.";return;}if(preview!=null)preview.Cancel();try{Save();}catch(Exception ex){Error(ex.Message);}};
    feedback.Text=available?"NVENC   •   Выберите клипы или папку. Для нескольких клипов используйте Ctrl или Shift.":"Не найдены FFmpeg и FFprobe. Переустановите программу.";
   }
-  Row Hit(MouseEventArgs e){var row=ItemsControl.ContainerFromElement(grid,e.OriginalSource as DependencyObject) as DataGridRow;return row==null?null:row.Item as Row;}
+  Button TitleButton(string glyph,string tooltip,Action action){
+   var b=Btn(glyph,action);b.ToolTip=tooltip;b.Width=42;b.Height=36;b.Padding=new Thickness(0);
+   b.FontFamily=new FontFamily("Segoe MDL2 Assets");b.FontSize=13;b.FontWeight=FontWeights.Normal;
+   b.VerticalAlignment=VerticalAlignment.Center;b.Margin=new Thickness(0,0,6,0);return b;
+  }
+  static T Ancestor<T>(DependencyObject source) where T:DependencyObject{
+   while(source!=null){
+    var match=source as T;if(match!=null)return match;
+    var element=source as FrameworkContentElement;source=element!=null?element.Parent:source is Visual?VisualTreeHelper.GetParent(source):null;
+   }
+   return null;
+  }
+  Row Hit(MouseEventArgs e){var row=Ancestor<DataGridRow>(e.OriginalSource as DependencyObject);return row==null?null:row.Item as Row;}
+  void SelectRow(Row row){
+   bool ctrl=(Keyboard.Modifiers&ModifierKeys.Control)!=0,shift=(Keyboard.Modifiers&ModifierKeys.Shift)!=0;
+   var anchor=selectionAnchor??grid.SelectedItem as Row;
+   grid.Focus();
+   if(shift&&anchor!=null&&grid.Items.Contains(anchor)){
+    int a=grid.Items.IndexOf(anchor),b=grid.Items.IndexOf(row);if(!ctrl)grid.UnselectAll();
+    for(int i=Math.Min(a,b);i<=Math.Max(a,b);i++)if(!grid.SelectedItems.Contains(grid.Items[i]))grid.SelectedItems.Add(grid.Items[i]);
+   }else if(ctrl){if(grid.SelectedItems.Contains(row))grid.SelectedItems.Remove(row);else grid.SelectedItems.Add(row);selectionAnchor=row;}
+   else{grid.UnselectAll();grid.SelectedItems.Add(row);selectionAnchor=row;}
+  }
+  void RevealFolders(IEnumerable<string> paths){
+   try{foreach(var p in paths){if(!Directory.Exists(p))throw new IOException("Папка не найдена: "+p);Process.Start("explorer.exe",Core.Quote(p));}}
+   catch(Exception e){Error(e.Message);}
+  }
   ContextMenu Menu(){return new ContextMenu{Style=(Style)Resources[typeof(ContextMenu)]};}
   void Item(ContextMenu m,string label,Action act,bool enabled=true){
    var i=new MenuItem{Header=label,Style=(Style)Resources[typeof(MenuItem)],IsEnabled=enabled};i.Click+=(s,e)=>act();m.Items.Add(i);
@@ -120,16 +160,34 @@ namespace GameClips {
   }
   void Smooth(){
    var viewer=Child<ScrollViewer>(grid);if(viewer==null)return;
-   double goal=0;var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(16)};
-   timer.Tick+=(s,e)=>{double d=goal-viewer.VerticalOffset;if(Math.Abs(d)<1||goal>viewer.ScrollableHeight){timer.Stop();viewer.ScrollToVerticalOffset(goal);}else viewer.ScrollToVerticalOffset(viewer.VerticalOffset+d*.24);};
-   grid.PreviewMouseDown+=(s,e)=>timer.Stop();
-   grid.PreviewMouseWheel+=(s,e)=>{if(!timer.IsEnabled)goal=viewer.VerticalOffset;goal=Math.Max(0,Math.Min(viewer.ScrollableHeight,goal-e.Delta*1.35));timer.Start();e.Handled=true;};
+   double goal=0,position=0;TimeSpan last=TimeSpan.Zero;bool moving=false;
+   EventHandler frame=null;
+   Action stopScroll=()=>{if(moving)CompositionTarget.Rendering-=frame;moving=false;last=TimeSpan.Zero;};
+   frame=(s,e)=>{
+    var now=((RenderingEventArgs)e).RenderingTime;if(now==last)return;
+    double dt=last==TimeSpan.Zero?1.0/60:Math.Min(.07,(now-last).TotalSeconds);last=now;
+    goal=Math.Max(0,Math.Min(goal,viewer.ScrollableHeight));
+    if(Math.Abs(goal-position)<.6){viewer.ScrollToVerticalOffset(goal);stopScroll();return;}
+    position+=(goal-position)*(1-Math.Exp(-dt/.065));
+    viewer.ScrollToVerticalOffset(position);
+   };
+   grid.PreviewMouseDown+=(s,e)=>stopScroll();grid.PreviewKeyDown+=(s,e)=>stopScroll();
+   grid.PreviewMouseWheel+=(s,e)=>{
+    if(!moving){position=goal=viewer.VerticalOffset;moving=true;CompositionTarget.Rendering+=frame;}
+    goal=Math.Max(0,Math.Min(viewer.ScrollableHeight,goal-e.Delta*1.35));e.Handled=true;
+   };
+   grid.Unloaded+=(s,e)=>stopScroll();
   }
   void Render(){
    var chosen=new HashSet<Job>(Files());var d=DirectoryRow();
    tree=Row.Build(q,folded,sort,desc);var rows=tree.SelectMany(x=>x.Walk(false)).ToList();
-   foreach(var r in rows)if(!r.Folder&&pictures.ContainsKey(r.J))r.Thumb=pictures[r.J];
+   jobRows.Clear();dirRows.Clear();selectionAnchor=null;
+   foreach(var r in tree.SelectMany(x=>x.Walk(true))){
+    if(r.Folder)dirRows[r.Dir]=r;
+    else{jobRows[r.J]=r;if(pictures.ContainsKey(r.J))r.Thumb=pictures[r.J];}
+   }
    grid.ItemsSource=rows;
+   foreach(var column in grid.Columns)column.SortDirection=column.SortMemberPath==sort?(ListSortDirection?)(desc?ListSortDirection.Descending:ListSortDirection.Ascending):null;
    foreach(var r in rows)if(r.Folder?d!=null&&d.Dir==r.Dir:chosen.Contains(r.J))grid.SelectedItems.Add(r);
    Get<StackPanel>("Empty").Visibility=rows.Count==0?Visibility.Visible:Visibility.Collapsed;
    Stats();Buttons();
@@ -173,7 +231,11 @@ namespace GameClips {
   void Open(Job j,bool show){
    try{string p=Row.Current(j);if(!File.Exists(p))throw new IOException("Файл не найден");
     if(show)Process.Start("explorer.exe","/select,"+Core.Quote(p));
-    else if(Core.FFplay!=null)Process.Start(Core.FFplay,"-autoexit -loglevel error "+Core.Quote(p));else Process.Start(p);
+    else{
+     playingPreview=true;
+     try{new PreviewWindow(p){Owner=this}.ShowDialog();}
+     finally{playingPreview=false;}
+    }
    }catch(Exception e){Error(e.Message);}
   }
   async void Previews(){
@@ -193,8 +255,12 @@ namespace GameClips {
      },ct);
     }catch(OperationCanceledException){return;}catch(Exception e){Core.Log(e.Message);}
     if(ct.IsCancellationRequested)return;
+    await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+    if(ct.IsCancellationRequested)return;
     j.Duration=seconds;pictures[j]=frame;
-    foreach(var r in tree.SelectMany(x=>x.Walk(false)))if(r.J==j||(r.Folder&&Row.Under(j.Source,r.Dir))){if(!r.Folder)r.Thumb=frame;r.Refresh();}
+    Row row;if(jobRows.TryGetValue(j,out row)){row.Thumb=frame;row.RefreshPreview();}
+    string dir=Path.GetDirectoryName(j.Source);
+    while(dir!=null&&dirRows.TryGetValue(dir,out row)){row.RefreshPreview();dir=Path.GetDirectoryName(dir);}
    }
    if(sort=="Duration")Render();
   }

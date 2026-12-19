@@ -9,7 +9,7 @@ using System.Windows.Controls;
 using System.Threading.Tasks;
 using System.Threading;
 using Microsoft.Win32;
-[assembly:AssemblyVersion("0.5.1.0")]
+[assembly:AssemblyVersion("0.5.2.0")]
 class Setup:Ui {
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","ComprClip");
  static string app=Path.Combine(root,"app");
@@ -25,7 +25,7 @@ class Setup:Ui {
  }
  bool running;
  Setup(string[] args){
-  Width=535;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;Title="ComprClip 0.5.1";
+  Width=535;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;Title="ComprClip 0.5.2";
   var panel=new StackPanel{Margin=new Thickness(34,16,34,34)};Content=panel;
   var head=new DockPanel{Background=Paint("Transparent"),Height=76};panel.Children.Add(head);
   var close=Btn("✕",Close);close.VerticalAlignment=VerticalAlignment.Top;close.Margin=new Thickness(0);
@@ -39,7 +39,7 @@ class Setup:Ui {
   message.Text="Удалить ComprClip? Клипы, очередь, настройки и системные кодеки сохранятся.";
 #else
   string label="Установить";
-  message.Text="Версия 0.5.1    /    Windows x64    /    NVIDIA NVENC\n\nFFmpeg входит в комплект. Ярлык появится в меню «Пуск».\n"+app;
+  message.Text="Версия 0.5.2    /    Windows x64    /    NVIDIA NVENC\n\nFFmpeg и видеоплеер входят в комплект. Ярлык появится в меню «Пуск».\n"+app;
   var launch=new CheckBox{Content="Запустить после установки",IsChecked=true,Foreground=Paint("White"),Margin=new Thickness(0,0,0,13)};
   var store=new CheckBox{Content="Открыть HEVC в Microsoft Store для системного плеера",Foreground=Paint("White")};
   panel.Children.Add(launch);panel.Children.Add(store);
@@ -89,19 +89,14 @@ class Setup:Ui {
 #if REMOVE
     if(File.Exists(link))File.Delete(link);
     Registry.CurrentUser.DeleteSubKeyTree(key,false);
-    if(File.Exists(Path.Combine(app,"installed.txt"))){
-     foreach(var p in File.ReadAllLines(Path.Combine(app,"installed.txt"))){
-      string path=Path.GetFullPath(Path.Combine(app,p));
-      if(path.StartsWith(app+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&File.Exists(path)&&path!=Assembly.GetExecutingAssembly().Location)File.Delete(path);
-     }
-    }
+    if(File.Exists(Path.Combine(app,"installed.txt")))InstallFiles.RemoveTracked(app,Assembly.GetExecutingAssembly().Location);
     Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"cmd.exe"),"/d /c timeout /t 2 /nobreak >nul & del /q Uninstall.exe installed.txt & rd bin fonts & cd .. & rd app"){WorkingDirectory=app,UseShellExecute=false,CreateNoWindow=true});
     return;
 #else
     using(var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))InstallFiles.Replace(app,data,status);
     string exe=Path.Combine(app,"ComprClip.exe");
     using(var reg=Registry.CurrentUser.CreateSubKey(key)){
-     reg.SetValue("DisplayName","ComprClip");reg.SetValue("DisplayVersion","0.5.1");
+     reg.SetValue("DisplayName","ComprClip");reg.SetValue("DisplayVersion","0.5.2");
      reg.SetValue("DisplayIcon",exe);reg.SetValue("InstallLocation",app);
      reg.SetValue("UninstallString","\""+Path.Combine(app,"Uninstall.exe")+"\"");
     }

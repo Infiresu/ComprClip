@@ -1,4 +1,4 @@
-name: ComprClip Windows release 0.5.1
+name: ComprClip Windows release 0.5.2
 on:
   push:
     branches: [main]
@@ -6,7 +6,7 @@ permissions:
   contents: write
 jobs:
   release:
-    if: github.event.head_commit.message == 'Release ComprClip 0.5.1'
+    if: github.event.head_commit.message == 'Release ComprClip 0.5.2'
     runs-on: windows-2022
     timeout-minutes: 12
     steps:
@@ -22,13 +22,32 @@ jobs:
           $dir = (Get-ChildItem deps -Directory | Select-Object -First 1).FullName
           Copy-Item "$dir/bin" bin -Recurse
           Copy-Item "$dir/LICENSE","$dir/README.txt" bin
+      - name: Fetch and verify LibVLC
+        shell: pwsh
+        run: |
+          $uri = 'https://download.videolan.org/vlc/3.0.24/win64/vlc-3.0.24-win64.7z'
+          Invoke-WebRequest $uri -OutFile vlc.7z
+          $checksum = (Invoke-WebRequest "${uri}.sha256").Content
+          if ($checksum -is [byte[]]) { $checksum = [Text.Encoding]::UTF8.GetString($checksum) }
+          if ($checksum -notmatch '([0-9a-fA-F]{64})' -or (Get-FileHash vlc.7z).Hash -ne $Matches[1]) { throw 'Invalid VLC archive' }
+          & 7z x vlc.7z -ovlc-deps -y
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to unpack VLC' }
+          $dir = (Get-ChildItem vlc-deps -Recurse -Filter libvlc.dll | Select-Object -First 1).Directory.FullName
+          if (-not $dir) { throw 'LibVLC not found' }
+          New-Item -ItemType Directory -Path bin/vlc -Force | Out-Null
+          Copy-Item "$dir/*.dll" bin/vlc
+          Copy-Item "$dir/plugins" bin/vlc -Recurse
+          Get-ChildItem $dir -File | Where-Object { $_.Name -match '^(COPYING|LICENSE|THANKS|AUTHORS|README|NEWS)' } | Copy-Item -Destination bin/vlc
       - name: Build and test on Windows
         shell: cmd
         run: Build.cmd test
-      - name: Test upgrade from 0.5.0
+      - name: Test native playback
+        shell: pwsh
+        run: ./tests/Playback.ps1
+      - name: Test upgrade from 0.5.1
         shell: pwsh
         run: ./tests/Upgrade.ps1
       - name: Publish installer
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create v0.5.1 ComprClip-Setup.exe --target $env:GITHUB_SHA --title "ComprClip 0.5.1" --notes-file RELEASE.md
+        run: gh release create v0.5.2 ComprClip-Setup.exe --target $env:GITHUB_SHA --title "ComprClip 0.5.2" --notes-file RELEASE.md
