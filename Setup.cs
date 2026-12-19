@@ -72,8 +72,8 @@ class Setup {
     }
     dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
     dynamic shortcut=shell.CreateShortcut(link);shortcut.TargetPath=exe;shortcut.WorkingDirectory=app;shortcut.IconLocation=exe+",0";shortcut.Save();
-    if(!update&&Ask("Открыть установщик Microsoft HEVC для воспроизведения в Windows? Для сжатия достаточно FFmpeg и NVENC.")){
-     try{Process.Start(new ProcessStartInfo(Directory.GetFiles(app,"*.AppxBundle")[0]){UseShellExecute=true});}catch(Exception e){MessageBox.Show(e.Message);}
+    if(!update&&Ask("Открыть страницу HEVC Video Extensions в Microsoft Store? Для сжатия достаточно FFmpeg и NVENC.")){
+     try{Process.Start(new ProcessStartInfo("https://apps.microsoft.com/detail/9nmzlz57r3t7"){UseShellExecute=true});}catch(Exception e){MessageBox.Show(e.Message);}
     }
 #endif
    }

@@ -4,7 +4,7 @@
 
 ## Установка
 
-Скачайте `ComprClip-Setup.exe` со [страницы релизов](https://github.com/Infiresu/ComprClip/releases). Установщик включает FFmpeg, FFprobe, FFplay; установка системного компонента HEVC предлагается отдельно.
+Скачайте `ComprClip-Setup.exe` со [страницы релизов](https://github.com/Infiresu/ComprClip/releases). Установщик включает FFmpeg, FFprobe, FFplay; при необходимости предлагается перейти в Microsoft Store за системным компонентом HEVC.
 
 ## Возможности
 
@@ -19,4 +19,4 @@
 
 - FFmpeg 8.0.1 Essentials от Gyan: [релиз, исходный код и лицензии](https://github.com/GyanD/codexffmpeg/releases/tag/8.0.1). Лицензия сборки включена в папку bin установщика.
 - Inter: [SIL Open Font License](fonts/OFL.txt).
-- Microsoft HEVC Video Extensions: системный компонент Microsoft. Установка и лицензирование выполняются Windows.
+- Microsoft HEVC Video Extensions: [отдельный системный компонент Microsoft](https://apps.microsoft.com/detail/9nmzlz57r3t7); не входит в установщик.
