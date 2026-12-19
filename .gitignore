@@ -1,0 +1,9 @@
+bin/
+*.exe
+*.AppxBundle
+payload.zip
+*.zip
+queue.json*
+settings.ini
+columns.ini
+compressor.log

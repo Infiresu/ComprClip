@@ -1,0 +1,246 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Threading;
+using System.Security.Cryptography;
+using System.Web.Script.Serialization;
+
+namespace GameClips {
+ public class Job {
+  public string Id {get;set;} public string Source {get;set;} public string Output {get;set;}
+  public string Codec {get;set;} public string Preset {get;set;} public int CQ {get;set;} public int MinSaving {get;set;}
+  public bool Test {get;set;} public string State {get;set;} public string Note {get;set;}
+  public long Before {get;set;} public long After {get;set;} public string SourceHash {get;set;} public string OutputHash {get;set;}
+  public string Backup {get;set;} public string Target {get;set;}
+  public long Created {get;set;} public long Modified {get;set;}
+  public double Duration {get;set;}
+ }
+ public class QueueData { public List<string> Roots {get;set;} public List<Job> Jobs {get;set;}
+  public QueueData(){Roots=new List<string>();Jobs=new List<Job>();}
+ }
+ public static class Core {
+  public static readonly string Home=AppDomain.CurrentDomain.BaseDirectory;
+  public static readonly string Data=Directory.CreateDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ComprClip")).FullName;
+  public static readonly string StatePath=Path.Combine(Data,"queue.json");
+  public static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=int.MaxValue,RecursionLimit=100};
+  static readonly object LogLock=new object();
+  public static string FFmpeg, FFprobe, FFplay;
+  public static string Find(string tool) {
+   foreach(string p in new[]{Path.Combine(Home,"bin",tool+".exe"),Path.Combine(Home,tool+".exe")})
+    if(File.Exists(p))return p;
+   foreach(string dir in (Environment.GetEnvironmentVariable("PATH")??"").Split(';')){
+    try{string p=Path.Combine(dir.Trim().Trim('"'),tool+".exe");if(File.Exists(p))return p;}catch{}
+   }return null;
+  }
+  public static bool Tools(){FFmpeg=Find("ffmpeg");FFprobe=Find("ffprobe");FFplay=Find("ffplay");return FFmpeg!=null&&FFprobe!=null;}
+  public static void Log(string s){lock(LogLock){try{File.AppendAllText(Path.Combine(Data,"compressor.log"),DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")+" "+s+Environment.NewLine,new UTF8Encoding(false));}catch{}}}
+  public static QueueData Load(){
+   if(!File.Exists(StatePath))return new QueueData();
+   return Json.Deserialize<QueueData>(File.ReadAllText(StatePath,Encoding.UTF8));
+  }
+  public static void Save(QueueData q){
+   string tmp=StatePath+".tmp";
+   File.WriteAllText(tmp,Json.Serialize(q),new UTF8Encoding(false));
+   if(File.Exists(StatePath))File.Replace(tmp,StatePath,StatePath+".bak",true);else File.Move(tmp,StatePath);
+  }
+  // Windows CommandLineToArgvW-compatible quoting, including trailing backslashes.
+  public static string Quote(string s){
+   if(s==null)s=""; var b=new StringBuilder();b.Append('"');int sl=0;
+   foreach(char c in s){if(c=='\\'){sl++;continue;}if(c=='"'){b.Append('\\',sl*2+1);b.Append('"');}else{b.Append('\\',sl);b.Append(c);}sl=0;}
+   b.Append('\\',sl*2);b.Append('"');return b.ToString();
+  }
+  public static string Args(IEnumerable<string> a){return string.Join(" ",a.Select(Quote));}
+  public static string Run(string exe,IEnumerable<string> args,CancellationToken cancel,Action<string> progress=null){
+   cancel.ThrowIfCancellationRequested();
+   string cmd=Args(args);Log(Path.GetFileName(exe)+" "+cmd);
+   var stdout=new StringBuilder();var stderr=new StringBuilder();
+   using(var p=new Process()){
+    p.StartInfo=new ProcessStartInfo(exe,cmd){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
+    p.OutputDataReceived+=(s,e)=>{if(e.Data!=null){lock(stdout){stdout.AppendLine(e.Data);}if(progress!=null)progress(e.Data);}};
+    p.ErrorDataReceived+=(s,e)=>{if(e.Data!=null){lock(stderr){if(stderr.Length<1000000)stderr.AppendLine(e.Data);}}};
+    if(!p.Start())throw new IOException("Не удалось запустить "+exe);
+    p.BeginOutputReadLine();p.BeginErrorReadLine();
+    using(cancel.Register(()=>{try{if(!p.HasExited)p.Kill();}catch{}})){p.WaitForExit();p.WaitForExit();}
+    cancel.ThrowIfCancellationRequested();
+    if(stderr.Length>0)Log(stderr.ToString().Trim());
+    if(p.ExitCode!=0)throw new IOException(Path.GetFileName(exe)+" завершился с кодом "+p.ExitCode+": "+stderr.ToString().Trim());
+    return stdout.ToString();
+   }
+  }
+  public static Dictionary<string,object> Dict(object o){return o as Dictionary<string,object>??new Dictionary<string,object>();}
+  public static object Get(Dictionary<string,object> d,string k){object o;return d.TryGetValue(k,out o)?o:null;}
+  public static string S(Dictionary<string,object> d,string k){return Convert.ToString(Get(d,k),CultureInfo.InvariantCulture)??"";}
+  public static double Num(string s){double n;return double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out n)?n:0;}
+  public static double Fps(string s){string[] a=s.Split('/');return a.Length==2&&Num(a[1])!=0?Num(a[0])/Num(a[1]):Num(s);}
+  public class Media {
+   public Dictionary<string,object> Format;
+   public List<Dictionary<string,object>> Streams;
+   public Dictionary<string,object> Video {get{return Streams.First(x=>S(x,"codec_type")=="video");}}
+   public List<Dictionary<string,object>> Audio {get{return Streams.Where(x=>S(x,"codec_type")=="audio").ToList();}}
+   public double Duration {get{return Num(S(Format,"duration"));}}
+   public double Rate {get{return Fps(S(Video,"avg_frame_rate"));}}
+  }
+  public static Media Probe(string path,CancellationToken c,bool count=false){
+   var a=new List<string>{"-v","error","-show_streams","-show_format","-of","json"};
+   if(count)a.Add("-count_frames");a.Add("-i");a.Add(path);
+   var root=Dict(Json.DeserializeObject(Run(FFprobe,a,c)));
+   var streams=Get(root,"streams") as object[];
+   if(streams==null||streams.Length==0)throw new IOException("Нет медиапотоков");
+   return new Media{Format=Dict(Get(root,"format")),Streams=streams.Select(Dict).ToList()};
+  }
+  public static string Hash(string path,CancellationToken c){
+   using(var fs=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+   using(var sha=SHA256.Create()){
+    var buf=new byte[1024*1024];int n;while((n=fs.Read(buf,0,buf.Length))>0){c.ThrowIfCancellationRequested();sha.TransformBlock(buf,0,n,buf,0);}
+    sha.TransformFinalBlock(new byte[0],0,0);return BitConverter.ToString(sha.Hash).Replace("-","");
+   }
+  }
+  static string AudioHash(string p,Media m,CancellationToken c){
+   if(m.Audio.Count==0)return "";
+   return Run(FFmpeg,new[]{"-hide_banner","-v","error","-xerror","-nostdin","-i",p,"-map","0:a","-c","copy","-f","streamhash","-hash","sha256","-"},c).Trim().Replace("\r","");
+  }
+  public static bool IsCandidate(string p){
+   string f=Path.GetFileName(p);if(f.IndexOf(".__gcc_",StringComparison.OrdinalIgnoreCase)>=0)return false;
+   return new[]{".mp4",".mkv",".mov",".avi",".m4v",".ts",".webm"}.Contains(Path.GetExtension(p).ToLowerInvariant());
+  }
+  public static IEnumerable<string> Scan(string root,CancellationToken c){
+   var dirs=new Stack<string>();dirs.Push(root);
+   while(dirs.Count>0){
+    c.ThrowIfCancellationRequested();string d=dirs.Pop();string[] files=new string[0],sub=new string[0];
+    try{files=Directory.GetFiles(d);sub=Directory.GetDirectories(d);}catch(Exception e){Log("Пропуск папки "+d+": "+e.Message);}
+    foreach(string f in files){c.ThrowIfCancellationRequested();if(IsCandidate(f)){bool link=true;try{link=(File.GetAttributes(f)&FileAttributes.ReparsePoint)!=0;}catch{}if(!link)yield return f;}}
+    foreach(string s in sub){try{if((File.GetAttributes(s)&FileAttributes.ReparsePoint)==0)dirs.Push(s);}catch(Exception e){Log(e.Message);}}
+   }
+  }
+  public static string OutputName(Job j){
+   return Path.Combine(Path.GetDirectoryName(j.Source),Path.GetFileNameWithoutExtension(j.Source)+".__gcc_"+j.Codec+"_CQ"+j.CQ+"_"+j.Id+".mp4");
+  }
+  public static bool Fast=true;
+  public static List<string> EncodeArgs(Job j,Media m,string dst){
+   string pix=S(m.Video,"pix_fmt");bool ten=pix=="yuv420p10le"||pix=="p010le";
+   var a=new List<string>{"-hide_banner","-v","warning","-xerror","-nostdin","-n","-noautorotate","-i",j.Source,
+    "-map","0","-map_metadata","0","-map_chapters","0","-c","copy","-c:v",""+(j.Codec=="AV1"?"av1_nvenc":"hevc_nvenc"),
+    "-preset",j.Preset,"-tune","hq","-rc","vbr","-cq",j.CQ.ToString(),"-b:v","0","-multipass",Fast?"disabled":"fullres",
+    "-rc-lookahead",Fast?"16":"32","-spatial-aq","1","-temporal-aq","1","-bf","3","-pix_fmt",ten?"p010le":"yuv420p",
+    "-fps_mode","passthrough"};
+   if(j.Codec=="HEVC"){a.AddRange(new[]{"-profile:v",ten?"main10":"main","-tag:v","hvc1"});}
+   if(m.Rate>0&&m.Rate<241)a.AddRange(new[]{"-g",Math.Max(1,(int)Math.Round(m.Rate*2)).ToString()});
+   foreach(string k in new[]{"color_range","color_space","color_transfer","color_primaries"}){
+    string v=S(m.Video,k);if(v!=""&&v!="unknown"&&v!="unspecified"){a.Add("-"+k.Replace("color_space","colorspace").Replace("color_transfer","color_trc"));a.Add(v);}
+   }
+   a.AddRange(new[]{"-movflags","+faststart","-progress","pipe:1","-nostats","-f","mp4",dst});return a;
+  }
+  public static void Validate(Media a,Media b,string codec){
+   if(S(b.Video,"codec_name")!=(codec=="AV1"?"av1":"hevc"))throw new IOException("Другой выходной кодек");
+   if(a.Streams.Count!=b.Streams.Count)throw new IOException("Потеря медиапотоков");
+   foreach(string k in new[]{"width","height","sample_aspect_ratio","color_range","color_space","color_transfer","color_primaries"}){
+    string old=S(a.Video,k),nw=S(b.Video,k);
+    if(k=="sample_aspect_ratio"&&(old==""||old=="N/A"||old=="0:1")&&nw=="1:1")continue;
+    if(old!=""&&old!="unknown"&&old!="unspecified"&&old!=nw)throw new IOException("Не совпадает "+k+": "+old+" / "+nw);
+   }
+   bool t1=S(a.Video,"pix_fmt").Contains("10")||S(a.Video,"pix_fmt")=="p010le",t2=S(b.Video,"pix_fmt").Contains("10")||S(b.Video,"pix_fmt")=="p010le";
+   if(t1!=t2)throw new IOException("Изменилась глубина цвета");
+   if(a.Rate<=0||Math.Abs(a.Rate-b.Rate)>Math.Max(.02,a.Rate*.002))throw new IOException("Не совпадает средний FPS");
+   string f1=S(a.Video,"nb_read_frames"),f2=S(b.Video,"nb_read_frames");
+   if(Num(f1)<=0||f1!=f2)throw new IOException("Не совпадает число декодированных кадров: "+f1+" / "+f2);
+   if(a.Duration<=0||b.Duration<=0||Math.Abs(a.Duration-b.Duration)>Math.Max(.10,2/a.Rate))throw new IOException("Не совпадает длительность");
+   for(int i=0;i<a.Streams.Count;i++){
+    var x=a.Streams[i];var y=b.Streams[i];if(S(x,"codec_type")!=S(y,"codec_type"))throw new IOException("Изменился порядок потоков");
+    if(S(x,"codec_type")=="audio"){
+     foreach(string k in new[]{"codec_name","sample_rate","channels","channel_layout"})if(S(x,k)!=S(y,k))throw new IOException("Аудиодорожка "+i+": не совпадает "+k);
+     double da=Num(S(x,"duration")),db=Num(S(y,"duration"));
+     if(da>0&&db>0&&Math.Abs(da-db)>.10)throw new IOException("Изменилась длительность аудиодорожки "+i);
+     double sa=Num(S(x,"start_time"))-Num(S(a.Video,"start_time")),sb=Num(S(y,"start_time"))-Num(S(b.Video,"start_time"));
+     if(Math.Abs(sa-sb)>.10)throw new IOException("Изменилось относительное начало аудиодорожки "+i);
+    }
+    if(S(x,"codec_type")!="video"&&S(x,"codec_type")!="audio"&&S(x,"codec_name")!=S(y,"codec_name"))throw new IOException("Изменился дополнительный поток");
+   }
+  }
+  public static void ProcessJob(Job j,CancellationToken c,Action<string,double> status){
+   var elapsed=Stopwatch.StartNew();
+   string partial=OutputName(j)+".partial.mp4";string output=OutputName(j);bool ownPartial=false;
+   j.Before=0;j.After=0;j.SourceHash=null;j.OutputHash=null;j.Output=null;
+   try{
+    if(!File.Exists(j.Source))throw new IOException("Исходник не найден (проверьте диск)");
+    var fi=new FileInfo(j.Source);j.Before=fi.Length;j.Created=fi.CreationTimeUtc.Ticks;j.Modified=fi.LastWriteTimeUtc.Ticks;
+    status("Анализ исходника",0);
+    var m=Probe(j.Source,c);
+    if(m.Streams.Count(x=>S(x,"codec_type")=="video")!=1)throw new IOException("Нужен один видеопоток");
+    string old=S(m.Video,"codec_name");if(!j.Test&&(old=="hevc"||old=="av1")){j.State="Пропуск";j.Note="Уже HEVC или AV1";return;}
+    string pix=S(m.Video,"pix_fmt");if(!new[]{"yuv420p","nv12","yuv420p10le","p010le"}.Contains(pix))throw new IOException("Нестандартный формат пикселей: "+pix+"; исходник оставлен");
+    if(new[]{"smpte2084","arib-std-b67"}.Contains(S(m.Video,"color_transfer")))throw new IOException("HDR: автоматическая замена не поддерживается");
+    if(S(m.Video,"field_order")!=""&&S(m.Video,"field_order")!="unknown"&&S(m.Video,"field_order")!="progressive")throw new IOException("Чересстрочное видео не поддерживается");
+    if(Get(m.Video,"side_data_list")!=null)throw new IOException("Специальные метаданные видеопотока (поворот/HDR и т.п.): оставляем оригинал");
+    j.Duration=m.Duration;if(m.Duration<=0||m.Rate<=0)throw new IOException("Не удалось определить длительность / FPS");
+    if(File.Exists(output))throw new IOException("Выходной файл уже существует. Проверьте его вручную: "+output);
+    if(File.Exists(partial))throw new IOException("Остался временный файл предыдущего запуска: "+partial+". Удалите его вручную после проверки.");
+    long free=new DriveInfo(Path.GetPathRoot(j.Source)).AvailableFreeSpace;
+    if(free<Math.Max(64L*1024*1024,j.Before+16L*1024*1024))throw new IOException("Мало свободного места для временного файла (нужно примерно как размер оригинала)");
+    status("Контрольная сумма исходника",0);j.SourceHash=Hash(j.Source,c);
+    string expected=S(m.Video,"nb_frames");
+    if(Num(expected)<=0){
+     status("Подсчёт кадров исходника",0);
+     expected=S(Probe(j.Source,c,true).Video,"nb_read_frames");
+    }
+    int encoded=0,decoded=0;
+    string ah=AudioHash(j.Source,m,c);
+    status("Кодирование "+j.Codec+" CQ "+j.CQ,0);ownPartial=true;
+    Run(FFmpeg,EncodeArgs(j,m,partial),c,line=>{
+     if(line.StartsWith("frame="))int.TryParse(line.Substring(6).Trim(),out encoded);
+     if(line.StartsWith("out_time_us=")){double t=Num(line.Substring(12))/1000000;status("Кодирование "+j.Codec+" CQ "+j.CQ,Math.Max(0,Math.Min(99,t/m.Duration*100)));}
+    });
+    j.After=new FileInfo(partial).Length;
+    double saving=100.0*(1-(double)j.After/j.Before);
+    if(!j.Test&&saving<j.MinSaving){j.State="Пропуск";j.Note="Экономия "+saving.ToString("F1")+"% ниже порога";return;}
+    if(encoded<=0||encoded!=Num(expected))throw new IOException("Число кадров после кодирования отличается от исходника");
+    m.Video["nb_read_frames"]=encoded.ToString();
+    status("Проверка всех кадров",0);var n=Probe(partial,c);
+    Run(FFmpeg,new[]{"-hide_banner","-v","error","-xerror","-err_detect","explode","-nostdin","-i",partial,"-map","0:v","-map","0:a?","-fps_mode","passthrough","-progress","pipe:1","-nostats","-f","null","-"},c,line=>{
+     if(line.StartsWith("frame="))int.TryParse(line.Substring(6).Trim(),out decoded);
+    });
+    n.Video["nb_read_frames"]=decoded.ToString();Validate(m,n,j.Codec);
+    status("Проверка неизменности аудио и исходника",0);
+    if(AudioHash(partial,n,c)!=ah)throw new IOException("Контрольные суммы аудиопакетов различаются");
+    if(Hash(j.Source,c)!=j.SourceHash||File.GetLastWriteTimeUtc(j.Source).Ticks!=j.Modified)throw new IOException("Исходник изменился");
+    status("Фиксация результата",100);j.OutputHash=Hash(partial,c);
+    File.SetCreationTimeUtc(partial,new DateTime(j.Created,DateTimeKind.Utc));File.SetLastWriteTimeUtc(partial,new DateTime(j.Modified,DateTimeKind.Utc));
+    c.ThrowIfCancellationRequested();File.Move(partial,output);ownPartial=false;
+    j.Output=output;j.State=j.Test?"Тест готов":"Готов";j.Note="Проверено. Оригинал сохранён.";
+   }catch(OperationCanceledException){j.State="Ожидает";j.Note="Остановлено";throw;}
+    catch(Exception e){j.State="Ошибка";j.Note=e.Message;Log("Ошибка "+j.Source+": "+e);}
+   finally{Log("Время задания: "+elapsed.Elapsed+" / "+j.State);if(ownPartial){try{if(File.Exists(partial))File.Delete(partial);}catch(Exception ex){Log("Не удалён временный файл: "+ex.Message);}}}
+  }
+  // Removal is called only after explicit UI confirmation. Never overwrite another file.
+  public static void ReplaceOriginal(Job j,CancellationToken c,Action persist){
+   if(j.Test||j.State!="Готов"||string.IsNullOrEmpty(j.Output)||string.IsNullOrEmpty(j.SourceHash)||string.IsNullOrEmpty(j.OutputHash))throw new IOException("Нет проверенного основного результата");
+   if(!File.Exists(j.Source)||!File.Exists(j.Output))throw new IOException("Исходник или результат отсутствует");
+   if(new FileInfo(j.Source).Length!=j.Before||new FileInfo(j.Output).Length!=j.After||Hash(j.Source,c)!=j.SourceHash||Hash(j.Output,c)!=j.OutputHash)throw new IOException("Контрольная сумма изменилась: замена запрещена");
+   if(j.After>=j.Before||100.0*(1-(double)j.After/j.Before)<j.MinSaving)throw new IOException("Экономия ниже порога");
+   string target=Path.ChangeExtension(j.Source,".mp4");
+   bool same=string.Equals(target,j.Source,StringComparison.OrdinalIgnoreCase);
+   if(!same&&File.Exists(target))throw new IOException("Файл с целевым именем уже существует: "+target);
+   string backup=j.Source+".__gcc_backup_"+j.Id;
+   if(File.Exists(backup))throw new IOException("Обнаружена резервная копия: "+backup);
+   c.ThrowIfCancellationRequested();
+   j.Backup=backup;j.Target=target;j.State="Замена";persist();
+   // After this point do not honor cancellation until the short transaction completes.
+   try{
+    File.Move(j.Source,backup);
+    try{File.Move(j.Output,target);}catch{if(!File.Exists(j.Source)&&File.Exists(backup))File.Move(backup,j.Source);throw;}
+    j.Output=target;persist();
+    File.SetCreationTimeUtc(target,new DateTime(j.Created,DateTimeKind.Utc));
+    File.SetLastWriteTimeUtc(target,new DateTime(j.Modified,DateTimeKind.Utc));
+    using(var protect=new FileStream(target,FileMode.Open,FileAccess.Read,FileShare.Read)){
+     if(Hash(target,CancellationToken.None)!=j.OutputHash)throw new IOException("Результат изменился, резервная копия сохранена");
+     if(Hash(backup,CancellationToken.None)!=j.SourceHash)throw new IOException("Исходник изменился, резервная копия сохранена");
+     File.Delete(backup);
+    }
+    j.Backup=null;j.State="Заменён";j.Note="Оригинал удалён после подтверждения";persist();
+   }catch(Exception e){j.State="Проверить замену";j.Note=e.Message+"; проверьте "+backup+" и "+target;persist();throw;}
+  }
+ }
+}
