@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
-[assembly:System.Reflection.AssemblyVersion("0.5.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.5.1.0")]
 namespace GameClips {
  public partial class MainForm {
   const string DefaultRepository = "Infiresu/ComprClip";
@@ -78,7 +78,7 @@ namespace GameClips {
     feedback.Text="Проверяю GitHub Releases…";
     ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
     using(var web=new WebClient()){
-     web.Headers["User-Agent"]="ComprClip/0.5.0";
+     web.Headers["User-Agent"]="ComprClip/0.5.1";
      var json=await web.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/"+source+"/releases/latest"));
      if(!IsVisible)return;
      var release=Core.Dict(new JavaScriptSerializer().DeserializeObject(json));
@@ -94,13 +94,16 @@ namespace GameClips {
      if(busy||MessageBox.Show(this,"Скачать и установить ComprClip "+v+" из "+source+"? Программа перезапустится.","Обновление",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
      file=Path.Combine(Path.GetTempPath(),"ComprClip-"+Guid.NewGuid().ToString("N")+".exe");
      web.DownloadProgressChanged+=(s,e)=>{if(IsVisible)feedback.Text="Загрузка "+e.ProgressPercentage+"%";};
-     web.Headers["User-Agent"]="ComprClip/0.5.0";
+     web.Headers["User-Agent"]="ComprClip/0.5.1";
      await web.DownloadFileTaskAsync(new Uri("https://github.com/"+source+"/releases/download/"+Uri.EscapeDataString(tag)+"/ComprClip-Setup.exe"),file);
      string hash=await Task.Run(()=>Core.Hash(file,CancellationToken.None));
      if(!IsVisible)return;
      if(!digest.Equals("sha256:"+hash,StringComparison.OrdinalIgnoreCase))throw new Exception("Ошибка проверки SHA-256");
      if(busy){Error("Дождитесь окончания обработки и повторите обновление.");return;}
-     Save();Process.Start(file,"/update "+Process.GetCurrentProcess().Id);file=null;Close();
+     Save();
+     if(preview!=null)preview.Cancel();
+     Process.Start(new ProcessStartInfo(file,"/update "+Process.GetCurrentProcess().Id){UseShellExecute=false,WorkingDirectory=Path.GetTempPath()});
+     file=null;Close();
     }
    }catch(Exception e){Core.Log(e.ToString());if(IsVisible){feedback.Text="Обновление недоступно. Подробности в журнале.";if(!silent)Error(e.Message);}}
    finally{if(file!=null)try{File.Delete(file);}catch{}checking=false;}

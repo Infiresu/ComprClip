@@ -1,6 +1,6 @@
 # ComprClip
 
-ComprClip 0.5.0 • Windows x64 • .NET Framework 4.8 • NVIDIA NVENC
+ComprClip 0.5.1 • Windows x64 • .NET Framework 4.8 • NVIDIA NVENC
 
 Перетащите папку в очередь или нажмите «+ Папка». Стрелка раскрывает вложенные папки. Нажмите заголовок для сортировки внутри каждого уровня. Миниатюры и длительность загружаются в фоне.
 

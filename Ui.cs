@@ -24,7 +24,20 @@ namespace GameClips {
    var b=new Button{Content=label};if(prime){b.Background=(Brush)Resources["gold"];b.Foreground=Paint("#171722");}
    b.Click+=(s,e)=>action();return b;
   }
-  public void Drag(UIElement area){area.MouseLeftButtonDown+=(s,e)=>{if(e.ClickCount==2&&ResizeMode!=ResizeMode.NoResize)Maximize();else if(e.LeftButton==MouseButtonState.Pressed)DragMove();};}
+  // WindowChrome lets Windows handle mouse dragging, double-click, snap and Alt+Space.
+  public void Caption(double height,params UIElement[] controls){
+   var chrome=WindowChrome.GetWindowChrome(this);
+   chrome.ResizeBorderThickness=new Thickness(ResizeMode==ResizeMode.NoResize?0:6);
+   chrome.CaptionHeight=height;
+   foreach(var control in controls)WindowChrome.SetIsHitTestVisibleInChrome(control,true);
+  }
+  public void Drag(UIElement area){
+   area.AddHandler(Mouse.PreviewMouseDownEvent,new MouseButtonEventHandler((s,e)=>{
+    if(e.ChangedButton!=MouseButton.Left||e.LeftButton!=MouseButtonState.Pressed)return;
+    e.Handled=true;
+    if(e.ClickCount==2&&ResizeMode!=ResizeMode.NoResize)Maximize();else DragMove();
+   }),true);
+  }
   public void Maximize(){WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;}
   public static T Child<T>(DependencyObject obj) where T:DependencyObject{
    if(obj==null)return null;
