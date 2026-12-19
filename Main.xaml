@@ -1,0 +1,46 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+ <DockPanel Margin="18,9,6,0">
+  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Name="WindowButtons"/>
+  <StackPanel Name="TitleBar" Orientation="Horizontal" Background="Transparent">
+   <Image Width="26" Height="26" Name="Logo"/><TextBlock Margin="10,0" VerticalAlignment="Center" FontWeight="SemiBold">ComprClip <Run Foreground="#A7ACBD">  0.5.0</Run></TextBlock>
+  </StackPanel>
+ </DockPanel>
+ <DockPanel Grid.Row="1" Margin="26,16,19,15">
+  <StackPanel Name="Tools" Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+  <StackPanel><TextBlock FontSize="30" FontWeight="SemiBold">Очередь</TextBlock><TextBlock Name="Summary" Margin="1,6,0,0" Foreground="#BCBFD1"/></StackPanel>
+ </DockPanel>
+ <WrapPanel Name="Actions" Grid.Row="2" Margin="24,0,15,7"/>
+ <Border Grid.Row="3" Margin="24,0" Background="#0CFFFFFF" CornerRadius="18" BorderThickness="1" BorderBrush="#16FFFFFF" Padding="8">
+ <Grid>
+ <DataGrid Name="List" AutoGenerateColumns="False" CanUserReorderColumns="False" CanUserAddRows="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="None" Background="Transparent" BorderThickness="0" Foreground="White" RowHeight="56" ColumnHeaderHeight="40" VirtualizingPanel.ScrollUnit="Pixel" SelectionMode="Extended" SelectionUnit="FullRow">
+ <DataGrid.Resources>
+ <Style TargetType="DataGridColumnHeader">
+ <Setter Property="Background" Value="#25273A"/><Setter Property="Foreground" Value="#DEDDE7"/><Setter Property="Padding" Value="9,0"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Cursor" Value="Hand"/>
+ </Style>
+ <Style TargetType="DataGridRow"><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#EBEBEF"/>
+ <Style.Triggers>
+ <DataTrigger Binding="{Binding Folder}" Value="True"><Setter Property="Background" Value="#09FFFFFF"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger>
+ <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#15FFFFFF"/></Trigger>
+ <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#484F60CF"/></Trigger>
+ </Style.Triggers></Style>
+ <Style TargetType="DataGridCell"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="#F0F0FA"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+ <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="DataGridCell"><ContentPresenter Margin="9,0" VerticalAlignment="Center"/></ControlTemplate></Setter.Value></Setter>
+ </Style>
+ </DataGrid.Resources>
+ <DataGrid.Columns>
+ <DataGridTemplateColumn Header="Папка / клип" Width="2.6*" MinWidth="285" SortMemberPath="Name" CanUserSort="True">
+ <DataGridTemplateColumn.CellTemplate><DataTemplate>
+ <DockPanel Margin="{Binding Indent}" ToolTip="{Binding FileName}">
+ <TextBlock Text="{Binding Arrow}" Tag="fold" Cursor="Hand" Background="Transparent" Width="22" VerticalAlignment="Center" FontSize="18" Foreground="#FFDA62"/>
+ <Grid Width="66" Height="38" Margin="0,0,12,0"><Border CornerRadius="7" Background="#26000000"/><TextBlock FontFamily="Segoe MDL2 Assets" FontSize="20" Text="{Binding Symbol}" Foreground="#FFDA62" VerticalAlignment="Center" HorizontalAlignment="Center"/><Image Source="{Binding Thumb}" Stretch="Uniform"/></Grid>
+ <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+ </DockPanel>
+ </DataTemplate></DataGridTemplateColumn.CellTemplate>
+ </DataGridTemplateColumn>
+ </DataGrid.Columns>
+ </DataGrid>
+ <StackPanel Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"><TextBlock FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center">Добавьте папку с клипами</TextBlock><TextBlock Foreground="#BCBFD1" Margin="0,8">Перетащите её сюда или нажмите «+ Папка»</TextBlock></StackPanel>
+ </Grid></Border>
+ <StackPanel Grid.Row="4" Margin="26,15,26,18"><ProgressBar Name="Progress" Height="4" BorderThickness="0" Background="#20FFFFFF" Foreground="#FFDA62"/><TextBlock Margin="0,9,0,0" TextTrimming="CharacterEllipsis" Name="Status" Foreground="#CED0DC"/></StackPanel>
+</Grid>

@@ -32,8 +32,8 @@ namespace GameClips {
   public static string Find(string tool) {
    foreach(string p in new[]{Path.Combine(Home,"bin",tool+".exe"),Path.Combine(Home,tool+".exe")})
     if(File.Exists(p))return p;
-   foreach(string dir in (Environment.GetEnvironmentVariable("PATH")??"").Split(';')){
-    try{string p=Path.Combine(dir.Trim().Trim('"'),tool+".exe");if(File.Exists(p))return p;}catch{}
+   foreach(string dir in (Environment.GetEnvironmentVariable("PATH")??"").Split(new[]{';'})){
+    try{string p=Path.Combine(dir.Trim().Trim(new[]{'"'}),tool+".exe");if(File.Exists(p))return p;}catch{}
    }return null;
   }
   public static bool Tools(){FFmpeg=Find("ffmpeg");FFprobe=Find("ffprobe");FFplay=Find("ffplay");return FFmpeg!=null&&FFprobe!=null;}
@@ -75,7 +75,7 @@ namespace GameClips {
   public static object Get(Dictionary<string,object> d,string k){object o;return d.TryGetValue(k,out o)?o:null;}
   public static string S(Dictionary<string,object> d,string k){return Convert.ToString(Get(d,k),CultureInfo.InvariantCulture)??"";}
   public static double Num(string s){double n;return double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out n)?n:0;}
-  public static double Fps(string s){string[] a=s.Split('/');return a.Length==2&&Num(a[1])!=0?Num(a[0])/Num(a[1]):Num(s);}
+  public static double Fps(string s){string[] a=s.Split(new[]{'/'});return a.Length==2&&Num(a[1])!=0?Num(a[0])/Num(a[1]):Num(s);}
   public class Media {
    public Dictionary<string,object> Format;
    public List<Dictionary<string,object>> Streams;

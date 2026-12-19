@@ -1,0 +1,31 @@
+name: ComprClip Windows release 0.5.0
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.event.head_commit.message == 'Release ComprClip 0.5.0'
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify FFmpeg
+        shell: pwsh
+        run: |
+          Invoke-WebRequest 'https://github.com/GyanD/codexffmpeg/releases/download/8.0.1/ffmpeg-8.0.1-essentials_build.zip' -OutFile ffmpeg.zip
+          if ((Get-FileHash ffmpeg.zip).Hash -ne 'e2aaeaa0fdbc397d4794828086424d4aaa2102cef1fb6874f6ffd29c0b88b673') { throw 'Invalid FFmpeg archive' }
+          Expand-Archive ffmpeg.zip deps
+          $dir = (Get-ChildItem deps -Directory | Select-Object -First 1).FullName
+          Copy-Item "$dir/bin" bin -Recurse
+          Copy-Item "$dir/LICENSE","$dir/README.txt" bin
+      - name: Build and test on Windows
+        shell: cmd
+        run: Build.cmd test
+      - name: Publish installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create v0.5.0 ComprClip-Setup.exe --target $env:GITHUB_SHA --title "ComprClip 0.5.0" --notes-file RELEASE.md
