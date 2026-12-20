@@ -179,7 +179,7 @@ namespace GameClips {
    gameAuto.Content=new TextBlock{Text="Автоматически включать игровой режим",TextWrapping=TextWrapping.Wrap};
    var gameHint=new TextBlock{Text="При обнаружении игры программа переключается на игровой режим и возвращает прежний режим после её завершения. Полноэкранные игры и игры Steam/Epic на переднем плане распознаются автоматически. Для надёжного обнаружения оконных игр добавьте их EXE. Режим простоя учитывает игры независимо от галочки.",TextWrapping=TextWrapping.Wrap,MaxWidth=320};
    var helpTip=new ToolTip{Content=gameHint,Padding=new Thickness(12)};
-   helpTip.SetResourceReference(ToolTip.BackgroundProperty,"card");helpTip.SetResourceReference(ToolTip.ForegroundProperty,"fg");helpTip.SetResourceReference(ToolTip.BorderBrushProperty,"line");
+   helpTip.SetResourceReference(System.Windows.Controls.ToolTip.BackgroundProperty,"card");helpTip.SetResourceReference(System.Windows.Controls.ToolTip.ForegroundProperty,"fg");helpTip.SetResourceReference(System.Windows.Controls.ToolTip.BorderBrushProperty,"line");
    var helpMark=new TextBlock{Text="?",FontWeight=FontWeights.SemiBold,FontSize=12,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
    helpMark.SetResourceReference(TextBlock.ForegroundProperty,"muted");
    var help=new Border{Width=22,Height=22,CornerRadius=new CornerRadius(11),BorderThickness=new Thickness(1),Margin=new Thickness(8,0,0,0),VerticalAlignment=VerticalAlignment.Center,Background=Brushes.Transparent,Child=helpMark,ToolTip=helpTip};
