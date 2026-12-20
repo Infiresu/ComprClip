@@ -44,7 +44,7 @@ namespace GameClips {
    Action applyAppearance=()=>{PreviewAppearance(theme,accent);appearanceDirty=true;appearanceTimer.Stop();appearanceTimer.Start();};
    var checkRelease=d.Btn("Проверить обновления",()=>{d.Close();CheckRelease(false);},true);checkRelease.Margin=new Thickness(0,0,0,12);panel.Children.Add(checkRelease);
    Action<string,string[],int,Action<int>> select=(label,items,index,set)=>{
-    var b=d.Btn("",()=>{});Func<int,string> labelText=n=>label+"     "+(label=="Кодек"?items[n].Split(new[]{" - "},StringSplitOptions.None)[0]:items[n]);DropLabel(b,labelText(index));b.Margin=new Thickness(0,4,0,4);
+    var b=d.Btn("",()=>{});Func<int,string> labelText=n=>label+"     "+(label=="Кодек"?items[n].Split(new[]{" - "},StringSplitOptions.None)[0]:items[n]);DropLabel(b,labelText(index));if(label=="Кодек")b.ToolTip="Совместимость зависит от версии редактора, платформы и профиля кодека.";b.Margin=new Thickness(0,4,0,4);
     var menu=Menu();menu.PlacementTarget=b;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
     for(int i=0;i<items.Length;i++){int n=i;Item(menu,items[n],()=>{set(n);DropLabel(b,labelText(n));});}
     BindDropDown(b,()=>menu);panel.Children.Add(b);
@@ -59,10 +59,10 @@ namespace GameClips {
    var wheel=new AccentWheel();chooser.Children.Add(wheel);
    bool syncing=false;
    var sat=new Slider{Minimum=0,Maximum=100,Margin=new Thickness(0,1,0,8)};
-   var val=new Slider{Minimum=0,Maximum=100,Margin=new Thickness(0,1,0,10)};
-   Follow(sat);Follow(val);
+   var brightnessSlider=new Slider{Minimum=0,Maximum=100,Margin=new Thickness(0,1,0,10)};
+   Follow(sat);Follow(brightnessSlider);
    chooser.Children.Add(new TextBlock{Text="Насыщенность",FontSize=12});chooser.Children.Add(sat);
-   chooser.Children.Add(new TextBlock{Text="Яркость",FontSize=12});chooser.Children.Add(val);
+   chooser.Children.Add(new TextBlock{Text="Яркость",FontSize=12});chooser.Children.Add(brightnessSlider);
    var swatches=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Center};chooser.Children.Add(swatches);
    Action showColor=()=>{
     var swatch=new Border{Width=19,Height=19,CornerRadius=new CornerRadius(5),Background=new SolidColorBrush(AccentColor(accent)),Margin=new Thickness(0,0,9,0)};
@@ -71,12 +71,12 @@ namespace GameClips {
     content.Children.Add(new TextBlock{Text=accent=="Windows"?"":"   "+accent,VerticalAlignment=VerticalAlignment.Center,Opacity=.65});
     content.Children.Add(new TextBlock{Text="  \uE70D",FontFamily=new FontFamily("Segoe MDL2 Assets"),VerticalAlignment=VerticalAlignment.Center});colorButton.Content=content;
    };
-   Action sync=()=>{syncing=true;try{sat.Value=wheel.Saturation*100;val.Value=wheel.Value*100;}finally{syncing=false;}};
+   Action sync=()=>{syncing=true;try{sat.Value=wheel.Saturation*100;brightnessSlider.Value=wheel.Value*100;}finally{syncing=false;}};
    Action selected=()=>{var col=wheel.SelectedColor;accent=String.Format("#{0:X2}{1:X2}{2:X2}",col.R,col.G,col.B);sync();showColor();applyAppearance();};
    wheel.SetColor(AccentColor(accent));sync();
    wheel.Changed+=selected;
-   sat.ValueChanged+=(s,e)=>{if(!syncing)wheel.Adjust(sat.Value/100,val.Value/100);};
-   val.ValueChanged+=(s,e)=>{if(!syncing)wheel.Adjust(sat.Value/100,val.Value/100);};
+   sat.ValueChanged+=(s,e)=>{if(!syncing)wheel.Adjust(sat.Value/100,brightnessSlider.Value/100);};
+   brightnessSlider.ValueChanged+=(s,e)=>{if(!syncing)wheel.Adjust(sat.Value/100,brightnessSlider.Value/100);};
    foreach(var hex in new[]{"#5E90F3","#5BE3F2","#8CED74","#C96A48","#F04455","#C44072","#982DDA"}){
     string choice=hex;var swatch=d.Btn("",()=>{wheel.SetColor(AccentColor(choice));selected();});
     swatch.Width=34;swatch.Height=34;swatch.Padding=new Thickness(0);swatch.Margin=new Thickness(3);
