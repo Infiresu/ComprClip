@@ -142,7 +142,7 @@ class SmokeTest {
    var toggleLabel=typeof(MainForm).GetMethod("FolderToggleLabel",flags);
    var liveQueue=(QueueData)typeof(MainForm).GetField("q",flags).GetValue(w);
    liveQueue.Jobs.Add(new Job{Id="nested",Source=Path.Combine(Core.Data,"sub","inner","clip.mp4"),State="Ошибка",Codec="HEVC",CQ=22});
-   typeof(MainForm).GetMethod("Render",flags).Invoke(w,null);
+   typeof(MainForm).GetMethod("Render",flags|BindingFlags.DeclaredOnly).Invoke(w,null);
    int expandedCount=list.Items.Count;
    if(expandedCount!=7||(string)toggleLabel.Invoke(w,null)!="Свернуть все папки")throw new Exception("Expanded folder label incorrect");
    toggle.Invoke(w,null);
@@ -150,7 +150,7 @@ class SmokeTest {
    toggle.Invoke(w,null);
    if(list.Items.Count!=expandedCount||(string)toggleLabel.Invoke(w,null)!="Свернуть все папки")throw new Exception("Expand all failed");
    var folded=(System.Collections.Generic.HashSet<string>)typeof(MainForm).GetField("folded",flags).GetValue(w);
-   folded.Add(Path.Combine(Core.Data,"sub"));typeof(MainForm).GetMethod("Render",flags).Invoke(w,null);
+   folded.Add(Path.Combine(Core.Data,"sub"));typeof(MainForm).GetMethod("Render",flags|BindingFlags.DeclaredOnly).Invoke(w,null);
    if((string)toggleLabel.Invoke(w,null)!="Развернуть все папки")throw new Exception("Partial expansion label incorrect");
    toggle.Invoke(w,null);
    if(list.Items.Count!=expandedCount)throw new Exception("Partial expansion failed");
