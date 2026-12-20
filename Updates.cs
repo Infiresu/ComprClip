@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
-[assembly:System.Reflection.AssemblyVersion("0.5.2.0")]
+[assembly:System.Reflection.AssemblyVersion("0.6.0.0")]
 namespace GameClips {
  public partial class MainForm {
   const string DefaultRepository = "Infiresu/ComprClip";
@@ -42,7 +42,7 @@ namespace GameClips {
    Func<string,int,int,int,Slider> slide=(label,low,high,val)=>{
     var text=new TextBlock{Text=label+val,Margin=new Thickness(0,10,0,4)};panel.Children.Add(text);
     var slider=new Slider{Minimum=low,Maximum=high,Value=val,TickFrequency=1,IsSnapToTickEnabled=true};
-    slider.ValueChanged+=(s,e)=>text.Text=label+slider.Value;panel.Children.Add(slider);return slider;
+    Follow(slider);slider.ValueChanged+=(s,e)=>text.Text=label+slider.Value;panel.Children.Add(slider);return slider;
    };
    var quality=slide("Качество CQ     ",1,35,cq);var saving=slide("Минимальная экономия, %     ",15,95,min);
    Func<string,bool,CheckBox> check=(s,x)=>{var b=new CheckBox{Content=s,IsChecked=x,Foreground=Paint("White"),Margin=new Thickness(0,10,0,5)};panel.Children.Add(b);return b;};
@@ -59,9 +59,18 @@ namespace GameClips {
      File.WriteAllLines(prefs,new[]{repo,auto.ToString(),Core.Fast.ToString(),codec.ToString(),cq.ToString(),preset.ToString(),min.ToString()});
      if(apply.IsChecked==true)foreach(var j in Files().Where(Eligible))Apply(j);
      Save();Render();d.Close();
-    }catch(Exception ex){MessageBox.Show(d,ex.Message);}
+    }catch(Exception ex){MessageBox.Show(this,ex.Message);}
    },true));line.Children.Add(d.Btn("Отмена",d.Close));
-   d.ShowDialog();
+   d.Content=null;
+   var overlay=new Grid{Background=Paint("#73050914")};
+   var card=new Border{Background=Paint("#25273A"),CornerRadius=new CornerRadius(19),Width=510,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Child=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
+   overlay.Children.Add(card);var shell=(Grid)root.Parent;shell.Children.Add(overlay);System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(overlay,true);
+   root.Effect=new System.Windows.Media.Effects.BlurEffect{Radius=6};root.IsEnabled=false;
+   System.Windows.Input.KeyEventHandler escape=null;
+   escape=(s,e)=>{if(e.Key==System.Windows.Input.Key.Escape)d.Close();};
+   PreviewKeyDown+=escape;
+   d.Closed+=(s,e)=>{PreviewKeyDown-=escape;root.Effect=null;root.IsEnabled=true;shell.Children.Remove(overlay);};
+   overlay.MouseLeftButtonDown+=(s,e)=>{if(e.OriginalSource==overlay)d.Close();};
   }
   async void TestEncoder(int c){
    Start();var ct=cancel.Token;feedback.Text="Проверка NVENC…";
@@ -78,7 +87,7 @@ namespace GameClips {
     feedback.Text="Проверяю GitHub Releases…";
     ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
     using(var web=new WebClient()){
-     web.Headers["User-Agent"]="ComprClip/0.5.2";
+     web.Headers["User-Agent"]="ComprClip/0.6.0";
      var json=await web.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/"+source+"/releases/latest"));
      if(!IsVisible)return;
      var release=Core.Dict(new JavaScriptSerializer().DeserializeObject(json));
@@ -94,7 +103,7 @@ namespace GameClips {
      if(busy||playingPreview||MessageBox.Show(this,"Скачать и установить ComprClip "+v+" из "+source+"? Программа перезапустится.","Обновление",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
      file=Path.Combine(Path.GetTempPath(),"ComprClip-"+Guid.NewGuid().ToString("N")+".exe");
      web.DownloadProgressChanged+=(s,e)=>{if(IsVisible)feedback.Text="Загрузка "+e.ProgressPercentage+"%";};
-     web.Headers["User-Agent"]="ComprClip/0.5.2";
+     web.Headers["User-Agent"]="ComprClip/0.6.0";
      await web.DownloadFileTaskAsync(new Uri("https://github.com/"+source+"/releases/download/"+Uri.EscapeDataString(tag)+"/ComprClip-Setup.exe"),file);
      string hash=await Task.Run(()=>Core.Hash(file,CancellationToken.None));
      if(!IsVisible)return;

@@ -11,6 +11,16 @@ class PlaybackTest{
   throw new Exception(message);
  }
  static void Main(string[] args){
+  Core.Tools();
+  var ct=CancellationToken.None;
+  PreviewWindow.Mix(args[0],"testmix.mkv",2,ct);
+  var mix=Core.Probe("testmix.mkv",ct);
+  Require(mix.Audio.Count==3,"Missing mix");
+  PreviewWindow.Cut(args[0],"testcut.mp4",1100,3500,ct);
+  Require(Core.Probe("testcut.mp4",ct).Audio.Count==2,"Trim lost tracks");
+  Core.Run(Core.FFmpeg,new[]{"-nostdin","-v","error","-xerror","-f","lavfi","-i","testsrc2=size=128x96:rate=30:duration=2","-vf","setpts='if(eq(N,10),PTS-1,PTS)',"+Core.ClockFilter,"-enc_time_base:v","1:90000","-fps_mode","passthrough","-c:v","libx264","testclock.mp4"},ct);
+  Require(Core.S(Core.Probe("testclock.mp4",ct,true).Video,"nb_read_frames")=="60","Timestamp repair lost frames");
+  Console.WriteLine("Passed: duplicate timestamps, mix and cut");
   using(var p=new VlcPlayer(args[0],IntPtr.Zero,true)){
    p.Play();Wait(()=>p.State==3&&p.Duration>0&&p.Tracks().Count(x=>x.Id>=0)==2,"Failed to start playing two-track clip");
    var tracks=p.Tracks().Where(x=>x.Id>=0).ToArray();

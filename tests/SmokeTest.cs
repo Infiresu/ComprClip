@@ -21,7 +21,7 @@ class SmokeTest {
   var app=new Application();var w=new MainForm();
   w.ContentRendered+=(s,e)=>{
    CaptionTest.Verify(w);
-   var list=(DataGrid)((Grid)w.Content).FindName("List");
+   var list=(DataGrid)((Grid)((Grid)w.Content).Children[0]).FindName("List");
    if(list.Columns.Count!=8||list.Items.Count!=2)throw new Exception("Tree failed");
    list.SelectedIndex=0;list.UpdateLayout();
    if(!((Row)list.SelectedItem).Folder)throw new Exception("Selection failed");
@@ -42,7 +42,9 @@ class SmokeTest {
    click.Invoke(header,null);list.UpdateLayout();
    header=FindHeaders(list).First(h=>h.Column==list.Columns[1]);arrow=(TextBlock)header.Template.FindName("SortArrow",header);
    if(list.Columns[1].SortDirection!=ListSortDirection.Descending||arrow.Visibility!=Visibility.Visible||arrow.Text!="▼")throw new Exception("Descending indicator missing");
-   var bar=(StackPanel)((Grid)w.Content).FindName("WindowButtons");
+   click.Invoke(header,null);list.UpdateLayout();
+   if(list.Columns.Any(x=>x.SortDirection.HasValue))throw new Exception("Sort reset failed");
+   var bar=(StackPanel)((Grid)((Grid)w.Content).Children[0]).FindName("WindowButtons");
    if(bar.Children.Count!=4||bar.Children.Cast<Button>().Any(b=>b.Width!=42||b.Height!=36))throw new Exception("Title controls uneven");
    Console.WriteLine("Passed: cell hit area, sorting indicator and equal title controls");
    w.Close();

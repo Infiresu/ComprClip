@@ -41,7 +41,7 @@ namespace GameClips {
   Dictionary<Job,Row> jobRows=new Dictionary<Job,Row>();
   Dictionary<string,Row> dirRows=new Dictionary<string,Row>(StringComparer.OrdinalIgnoreCase);
   Row selectionAnchor;
-  bool playingPreview;
+  bool playingPreview;Job watching,replacing;
   HashSet<string> folded=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   Dictionary<Job,object> pictures=new Dictionary<Job,object>();
   List<Row> Selected(){return grid.SelectedItems.Cast<Row>().ToList();}
@@ -53,8 +53,8 @@ namespace GameClips {
   void Error(string s){MessageBox.Show(this,s,"ComprClip",MessageBoxButton.OK,MessageBoxImage.Warning);}
   void Save(){Core.Save(q);}
   public MainForm(){
-   Title="ComprClip 0.5.2";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
-   using(var stream=Resource("Main"))Content=root=(Grid)XamlReader.Load(stream);
+   Title="ComprClip 0.6.0";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
+   using(var stream=Resource("Main"))root=(Grid)XamlReader.Load(stream);var shell=new Grid();shell.Children.Add(root);Content=shell;
    Get<Image>("Logo").Source=Icon;
    var w=Get<StackPanel>("WindowButtons").Children;
    w.Add(settings=TitleButton("\uE713","Настройки",Preferences));
@@ -83,11 +83,16 @@ namespace GameClips {
    Column("Длительность","Duration",120);Column("Кодек / CQ","Codec",107);Column("До","Before",92);Column("После","After",92);
    Column("Экономия","Saving",105);Column("Состояние","State",135);Column("Детали","Note",185);
    grid.Sorting+=(s,e)=>{e.Handled=true;if(busy)return;
-    desc=sort==e.Column.SortMemberPath&&!desc;sort=e.Column.SortMemberPath;
+    if(sort==e.Column.SortMemberPath&&desc){sort=null;desc=false;}
+    else{desc=sort==e.Column.SortMemberPath;sort=e.Column.SortMemberPath;}
     Render();
    };
    grid.SelectionChanged+=(s,e)=>Buttons();
    grid.PreviewMouseLeftButtonDown+=(s,e)=>{
+    var source=e.OriginalSource as DependencyObject;
+    if(!busy&&e.ClickCount==2&&Ancestor<System.Windows.Controls.Primitives.DataGridColumnHeader>(source)!=null&&Ancestor<System.Windows.Controls.Primitives.Thumb>(source)==null){
+     e.Handled=true;sort=null;desc=false;Render();return;
+    }
     var r=Hit(e);if(r==null)return;
     var el=e.OriginalSource as FrameworkElement;
     if(r.Folder&&((el!=null&&el.Tag as string=="fold")||e.ClickCount==2)){
@@ -98,22 +103,22 @@ namespace GameClips {
     else if((Keyboard.Modifiers&ModifierKeys.Shift)==0)selectionAnchor=r;
    };
    grid.PreviewMouseRightButtonDown+=(s,e)=>{
-    e.Handled=true;if(busy)return;var r=Hit(e);if(r==null)return;
+    e.Handled=true;var r=Hit(e);if(r==null)return;
     if(!grid.SelectedItems.Contains(r)){grid.UnselectAll();grid.SelectedItem=r;selectionAnchor=r;}
     var jobs=Files();var m=Menu();
     if(r.Folder){
      if(Selected().Any(x=>!x.Folder))return;
      var dirs=Selected().Select(x=>x.Dir).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
      Item(m,"Показать в проводнике",()=>RevealFolders(dirs));
-     if(DirectoryRow()!=null)Item(m,"Убрать из очереди",()=>Remove(r.Jobs,r));
+     if(!busy&&DirectoryRow()!=null)Item(m,"Убрать из очереди",()=>Remove(r.Jobs,r));
     }
     else{
      if(jobs.Count!=Selected().Count)return;
-     Item(m,"Воспроизвести",()=>Open(jobs[0],false),jobs.Count==1);
+     Item(m,"Воспроизвести",()=>Open(jobs[0],false),jobs.Count==1&&jobs[0]!=replacing);
      Item(m,"Показать в проводнике",()=>Open(jobs[0],true),jobs.Count==1);
-     Item(m,jobs.Count==1?"Сжать клип":"Сжать клипы",()=>Work(jobs,false,false),jobs.Any(Eligible));
-     Item(m,"Убрать из очереди",()=>Remove(jobs,null));
-     Item(m,jobs.Count==1?"Удалить клип":"Удалить клипы",()=>Delete(jobs),jobs.All(SafeDelete));
+     if(!busy)Item(m,jobs.Count==1?"Сжать клип":"Сжать клипы",()=>Work(jobs,false,false),jobs.Any(Eligible));
+     if(!busy)Item(m,"Убрать из очереди",()=>Remove(jobs,null));
+     if(!busy)Item(m,jobs.Count==1?"Удалить клип":"Удалить клипы",()=>Delete(jobs),jobs.All(SafeDelete));
     }
     m.PlacementTarget=grid;m.IsOpen=true;
    };
@@ -180,7 +185,7 @@ namespace GameClips {
   }
   void Render(){
    var chosen=new HashSet<Job>(Files());var d=DirectoryRow();
-   tree=Row.Build(q,folded,sort,desc);var rows=tree.SelectMany(x=>x.Walk(false)).ToList();
+   tree=Row.Build(q,folded,sort??"Name",desc);var rows=tree.SelectMany(x=>x.Walk(false)).ToList();
    jobRows.Clear();dirRows.Clear();selectionAnchor=null;
    foreach(var r in tree.SelectMany(x=>x.Walk(true))){
     if(r.Folder)dirRows[r.Dir]=r;
@@ -232,9 +237,9 @@ namespace GameClips {
    try{string p=Row.Current(j);if(!File.Exists(p))throw new IOException("Файл не найден");
     if(show)Process.Start("explorer.exe","/select,"+Core.Quote(p));
     else{
-     playingPreview=true;
+     if(replacing==j)return;watching=j;playingPreview=true;
      try{new PreviewWindow(p){Owner=this}.ShowDialog();}
-     finally{playingPreview=false;}
+     finally{watching=null;playingPreview=false;}
     }
    }catch(Exception e){Error(e.Message);}
   }
@@ -283,7 +288,8 @@ namespace GameClips {
      }
      if(replace&&j.State=="Готов"){
       feedback.Text=prefix+"Проверка и замена";
-      await Task.Run(()=>Core.ReplaceOriginal(j,ct,Save));UpdateRow(j);
+      while(watching==j){feedback.Text=prefix+"Закройте просмотр для замены";await Task.Delay(150,ct);}
+      replacing=j;try{await Task.Run(()=>Core.ReplaceOriginal(j,ct,Save));}finally{replacing=null;}UpdateRow(j);
      }
     }
     feedback.Text="Завершено   •   "+string.Join("    ",jobs.GroupBy(j=>j.State).Select(g=>g.Key+"  "+g.Count()));
@@ -295,7 +301,7 @@ namespace GameClips {
   Ui Dialog(string title,out StackPanel panel){
    var d=new Ui{Title=title,Owner=this,Width=510,SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterOwner};
    d.Content=panel=new StackPanel{Margin=new Thickness(26)};
-   var head=new TextBlock{Text=title,FontSize=23,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,16)};panel.Children.Add(head);d.Drag(head);
+   var head=new TextBlock{Text=title,FontSize=23,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,16)};panel.Children.Add(head);if(title!="Настройки")d.Drag(head);
    d.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape)d.Close();};return d;
   }
   bool Confirm(string title,string text,string label,bool hold){

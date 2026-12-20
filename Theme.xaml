@@ -18,4 +18,17 @@
  </Style>
  <Style TargetType="ContextMenu"><Setter Property="Foreground" Value="White"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu"><Border CornerRadius="14" Background="#FA242431" BorderBrush="#32FFFFFF" BorderThickness="1" Padding="6"><StackPanel IsItemsHost="True"/></Border></ControlTemplate></Setter.Value></Setter></Style>
  <Style TargetType="MenuItem"><Setter Property="Foreground" Value="#F4F2ED"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem"><Border x:Name="item" Padding="15,9" CornerRadius="8" Background="Transparent"><ContentPresenter ContentSource="Header"/></Border><ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="item" Property="Background" Value="#20FFFFFF"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".35"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+ <Style TargetType="Slider">
+  <Setter Property="Height" Value="26"/><Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+    <Grid Background="Transparent">
+     <Border CornerRadius="3" Height="5" Background="#38FFFFFF" Margin="6,0"/>
+     <Track x:Name="PART_Track">
+      <Track.DecreaseRepeatButton><RepeatButton Focusable="False" Command="Slider.DecreaseLarge"><RepeatButton.Template><ControlTemplate><Border Background="#B49AFF" Margin="6,0,-7,0" CornerRadius="3" Height="5"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+      <Track.Thumb><Thumb Width="16"><Thumb.Template><ControlTemplate><Border Width="15" Height="15" CornerRadius="8" Background="#F4EFFF" BorderThickness="3" BorderBrush="#AB8BF4"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+      <Track.IncreaseRepeatButton><RepeatButton Focusable="False" Command="Slider.IncreaseLarge" Opacity="0"/></Track.IncreaseRepeatButton>
+     </Track>
+    </Grid>
+   </ControlTemplate></Setter.Value></Setter>
+ </Style>
 </ResourceDictionary>

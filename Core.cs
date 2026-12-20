@@ -119,6 +119,7 @@ namespace GameClips {
   public static string OutputName(Job j){
    return Path.Combine(Path.GetDirectoryName(j.Source),Path.GetFileNameWithoutExtension(j.Source)+".__gcc_"+j.Codec+"_CQ"+j.CQ+"_"+j.Id+".mp4");
   }
+  public const string ClockFilter="settb=1/90000,setpts='if(eq(N,0),PTS,max(PTS,PREV_OUTPTS+1))'";
   public static bool Fast=true;
   public static List<string> EncodeArgs(Job j,Media m,string dst){
    string pix=S(m.Video,"pix_fmt");bool ten=pix=="yuv420p10le"||pix=="p010le";
@@ -126,7 +127,7 @@ namespace GameClips {
     "-map","0","-map_metadata","0","-map_chapters","0","-c","copy","-c:v",""+(j.Codec=="AV1"?"av1_nvenc":"hevc_nvenc"),
     "-preset",j.Preset,"-tune","hq","-rc","vbr","-cq",j.CQ.ToString(),"-b:v","0","-multipass",Fast?"disabled":"fullres",
     "-rc-lookahead",Fast?"16":"32","-spatial-aq","1","-temporal-aq","1","-bf","3","-pix_fmt",ten?"p010le":"yuv420p",
-    "-fps_mode","passthrough"};
+    "-vf",ClockFilter,"-enc_time_base:v","1:90000","-video_track_timescale","90000","-fps_mode","passthrough"};
    if(j.Codec=="HEVC"){a.AddRange(new[]{"-profile:v",ten?"main10":"main","-tag:v","hvc1"});}
    if(m.Rate>0&&m.Rate<241)a.AddRange(new[]{"-g",Math.Max(1,(int)Math.Round(m.Rate*2)).ToString()});
    foreach(string k in new[]{"color_range","color_space","color_transfer","color_primaries"}){
@@ -189,10 +190,18 @@ namespace GameClips {
     int encoded=0,decoded=0;
     string ah=AudioHash(j.Source,m,c);
     status("Кодирование "+j.Codec+" CQ "+j.CQ,0);ownPartial=true;
-    Run(FFmpeg,EncodeArgs(j,m,partial),c,line=>{
+    var args=EncodeArgs(j,m,partial);
+    Action<string> report=line=>{
      if(line.StartsWith("frame="))int.TryParse(line.Substring(6).Trim(),out encoded);
      if(line.StartsWith("out_time_us=")){double t=Num(line.Substring(12))/1000000;status("Кодирование "+j.Codec+" CQ "+j.CQ,Math.Max(0,Math.Min(99,t/m.Duration*100)));}
-    });
+    };
+    try{Run(FFmpeg,args,c,report);}
+    catch(IOException err){
+     if(!err.Message.Contains("Non-monotonic DTS"))throw;
+     c.ThrowIfCancellationRequested();File.Delete(partial);encoded=0;
+     args[args.IndexOf("-bf")+1]="0";Log("Повтор без B-кадров после ошибки DTS");
+     Run(FFmpeg,args,c,report);
+    }
     j.After=new FileInfo(partial).Length;
     double saving=100.0*(1-(double)j.After/j.Before);
     if(!j.Test&&saving<j.MinSaving){j.State="Пропуск";j.Note="Экономия "+saving.ToString("F1")+"% ниже порога";return;}
