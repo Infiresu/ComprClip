@@ -1,6 +1,6 @@
 # ComprClip
 
-ComprClip 0.6.5 • Windows x64 • .NET Framework 4.8 • NVIDIA NVENC
+ComprClip 0.6.6 • Windows x64 • .NET Framework 4.8 • NVIDIA NVENC
 
 Перетащите папку в очередь или нажмите «+ Папка». Стрелка раскрывает вложенные папки. Нажмите заголовок для сортировки внутри каждого уровня. Миниатюры и длительность загружаются в фоне.
 
@@ -26,4 +26,4 @@ HEVC и AV1 пропускаются. По умолчанию HEVC, CQ 22, p7, �
 
 Windows x64, .NET Framework 4.8. Скопируйте bin из установленной версии (%LOCALAPPDATA%\Programs\ComprClip\app) или из FFmpeg 8.0.1 essentials build вместе с LICENSE и README.txt. Запустите Build.cmd. Тесты Build.cmd test требуют чистого профиля Windows.
 
-Для сборки 0.6.5 также требуется libvlc.dll, libvlccore.dll, папка plugins и лицензии из официального VLC 3.0.24 Windows x64 в bin\vlc. Скачивание и проверка контрольных сумм выполняются в GitHub Actions.
+Для сборки 0.6.6 также требуется libvlc.dll, libvlccore.dll, папка plugins и лицензии из официального VLC 3.0.24 Windows x64 в bin\vlc. Скачивание и проверка контрольных сумм выполняются в GitHub Actions.

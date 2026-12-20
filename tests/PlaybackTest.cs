@@ -10,9 +10,25 @@ class PlaybackTest{
   while(DateTime.UtcNow<until){if(ready())return;Thread.Sleep(100);}
   throw new Exception(message);
  }
- static void Main(string[] args){
+ [STAThread] static void Main(string[] args){
   Core.Tools();
   var ct=CancellationToken.None;
+  string thumbFile="thumb-fixture.mp4";
+  File.Copy(args[0],thumbFile);
+  var key=ThumbnailCache.Key(thumbFile);
+  var first=ThumbnailCache.Load(thumbFile,0,ct);
+  Require(first.Frame!=null&&!first.FromCache&&first.Duration>0&&first.Frame.PixelWidth<=128&&first.Frame.PixelHeight<=72,"Thumbnail extraction failed");
+  var cached=ThumbnailCache.Load(thumbFile,first.Duration,ct);
+  Require(cached.Frame!=null&&cached.FromCache,"Persistent thumbnail cache not used");
+  File.SetLastWriteTimeUtc(thumbFile,File.GetLastWriteTimeUtc(thumbFile).AddSeconds(10));
+  Require(ThumbnailCache.Key(thumbFile)!=key,"Changed clip reused cache key");
+  var updated=ThumbnailCache.Load(thumbFile,first.Duration,ct);
+  Require(updated.Frame!=null&&!updated.FromCache,"Changed clip did not regenerate thumbnail");
+  using(var cancelled=new CancellationTokenSource()){cancelled.Cancel();bool cancelledOk=false;try{ThumbnailCache.Load(thumbFile,0,cancelled.Token);}catch(OperationCanceledException){cancelledOk=true;}Require(cancelledOk,"Cancelled thumbnail was loaded");}
+  Require(Core.Hash(thumbFile,ct)==Core.Hash(args[0],ct),"Thumbnail changed source bytes");
+  File.Delete(thumbFile);
+  Console.WriteLine("Passed: thumbnail extraction, persistent cache, changed-file invalidation, cancellation and source integrity");
+
   PreviewWindow.Cut(args[0],"testcut.mp4",1100,3500,ct);
   Require(Core.Probe("testcut.mp4",ct).Audio.Count==2,"Trim lost tracks");
   string replaceSource="replace-fixture.mp4",replaceOutput="replace-fragment.mp4";

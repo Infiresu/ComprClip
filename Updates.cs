@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
-[assembly:System.Reflection.AssemblyVersion("0.6.5.0")]
+[assembly:System.Reflection.AssemblyVersion("0.6.6.0")]
 namespace GameClips {
  public partial class MainForm {
   const string DefaultRepository = "Infiresu/ComprClip";
@@ -131,7 +131,7 @@ namespace GameClips {
     if(!busy)feedback.Text="Проверяю GitHub Releases…";
     ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
     using(var web=new WebClient()){
-     web.Headers["User-Agent"]="ComprClip/0.6.5";
+     web.Headers["User-Agent"]="ComprClip/0.6.6";
      var json=await web.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/"+source+"/releases/latest"));
      if(!IsVisible||busy||playingPreview)return;
      var release=Core.Dict(new JavaScriptSerializer().DeserializeObject(json));
@@ -148,7 +148,7 @@ namespace GameClips {
      if(busy||playingPreview)return;downloading=true;Buttons();progress.Set(0,true);
      file=Path.Combine(Path.GetTempPath(),"ComprClip-"+Guid.NewGuid().ToString("N")+".exe");
      web.DownloadProgressChanged+=(s,e)=>{if(IsVisible&&downloading){feedback.Text="Загрузка "+e.ProgressPercentage+"%";progress.Set(e.ProgressPercentage*.95);}};
-     web.Headers["User-Agent"]="ComprClip/0.6.5";
+     web.Headers["User-Agent"]="ComprClip/0.6.6";
      await web.DownloadFileTaskAsync(new Uri("https://github.com/"+source+"/releases/download/"+Uri.EscapeDataString(tag)+"/ComprClip-Setup.exe"),file);
      feedback.Text="Проверка загруженного обновления…";progress.Set(97);
      string hash=await Task.Run(()=>Core.Hash(file,CancellationToken.None));

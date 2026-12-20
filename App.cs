@@ -47,6 +47,13 @@ namespace GameClips {
   bool busy,scanning,downloading,available,desc,multiSelect;
   string sort;
   CancellationTokenSource cancel,preview;
+  Task<ThumbnailResult> previewTask;
+  Job previewJob;
+  string previewPath;
+  DispatcherTimer previewTimer;
+  bool closingPreviews,durationDirty;
+  DateTime lastDurationSort=DateTime.MinValue;
+  readonly Dictionary<Job,DateTime> previewRetry=new Dictionary<Job,DateTime>();
   List<Row> tree;
   Dictionary<Job,Row> jobRows=new Dictionary<Job,Row>();
   Dictionary<string,Row> dirRows=new Dictionary<string,Row>(StringComparer.OrdinalIgnoreCase);
@@ -69,7 +76,7 @@ namespace GameClips {
   void Error(string s){MessageBox.Show(this,s,"ComprClip",MessageBoxButton.OK,MessageBoxImage.Warning);}
   void Save(){Core.Save(q);}
   public MainForm(){
-   Title="ComprClip 0.6.5";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
+   Title="ComprClip 0.6.6";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
    SourceInitialized+=(s,e)=>ApplyMinimumSize();LocationChanged+=(s,e)=>ApplyMinimumSize();
    using(var stream=Resource("Main"))root=(Grid)XamlReader.Load(stream);var shell=new Grid();shell.Children.Add(root);Content=shell;
    Get<Image>("Logo").Source=Icon;
@@ -167,10 +174,12 @@ namespace GameClips {
     m.PlacementTarget=grid;m.IsOpen=true;
    };
    AllowDrop=true;Drop+=(s,e)=>{if(!busy&&!downloading&&e.Data.GetDataPresent(DataFormats.FileDrop))Scan(((string[])e.Data.GetData(DataFormats.FileDrop)).Where(Directory.Exists).ToArray());};
-   Loaded+=(s,e)=>{Smooth();Render();Previews();if(auto)CheckRelease(true);};
+   previewTimer=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(120)};
+   previewTimer.Tick+=(s,e)=>Previews();
+   Loaded+=(s,e)=>{Smooth();Render();previewTimer.Start();Previews();if(auto)CheckRelease(true);};
    estimateTimer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};estimateTimer.Tick+=(s,e)=>{if(filterRefresh&&dragStart==null){filterRefresh=false;Render();}else RefreshEstimate();};
-   Loaded+=(s,e)=>estimateTimer.Start();Closed+=(s,e)=>{estimateTimer.Stop();FinishDragSelection();};
-   Closing+=(s,e)=>{if(busy){e.Cancel=true;cancel.Cancel();feedback.Text="Остановка… После завершения закройте окно.";return;}if(preview!=null)preview.Cancel();SaveColumnLayout();try{Save();}catch(Exception ex){Error(ex.Message);}};
+   Loaded+=(s,e)=>estimateTimer.Start();Closed+=(s,e)=>{closingPreviews=true;previewTimer.Stop();estimateTimer.Stop();FinishDragSelection();};
+   Closing+=(s,e)=>{if(busy){e.Cancel=true;cancel.Cancel();feedback.Text="Остановка… После завершения закройте окно.";return;}closingPreviews=true;previewTimer.Stop();if(preview!=null)preview.Cancel();SaveColumnLayout();try{Save();}catch(Exception ex){Error(ex.Message);}};
    feedback.Text=available?"NVENC   •   Выберите клипы или папку. Для нескольких клипов используйте Ctrl или Shift.":"Не найдены FFmpeg и FFprobe. Переустановите программу.";
   }
   Button TitleButton(string glyph,string tooltip,Action action){
@@ -423,7 +432,7 @@ namespace GameClips {
    }catch(OperationCanceledException){feedback.Text="Поиск остановлен";}catch(Exception e){Error(e.Message);}finally{End();}
   }
   void Remove(List<Job> jobs,Row r){
-   foreach(var j in jobs){q.Jobs.Remove(j);pictures.Remove(j);}
+   foreach(var j in jobs){q.Jobs.Remove(j);pictures.Remove(j);previewRetry.Remove(j);}
    if(r!=null)q.Roots.RemoveAll(p=>string.Equals(r.Dir,p,StringComparison.OrdinalIgnoreCase)||Row.Under(p,r.Dir));
    try{Save();}catch(Exception e){Error(e.Message);}Render();Previews();
   }
@@ -431,45 +440,73 @@ namespace GameClips {
    try{string p=Row.Current(j);if(!File.Exists(p))throw new IOException("Файл не найден");
     if(show)Process.Start("explorer.exe","/select,"+Core.Quote(p));
     else{
-     if(replacing==j||deleteLocks.Contains(j)||playingPreview||downloading)return;watching=j;playingPreview=true;Buttons();
+     if(replacing==j||deleteLocks.Contains(j)||playingPreview||downloading)return;watching=j;playingPreview=true;if(previewJob==j&&preview!=null)preview.Cancel();Buttons();
      bool trimmed=false;
      try{
-      new PreviewWindow(p,()=>CanMutate(j)&&!deleteLocks.Contains(j),(dst,duration,bytes)=>{
+      new PreviewWindow(p,()=>CanMutate(j)&&!deleteLocks.Contains(j)&&(previewJob!=j||previewTask==null||previewTask.IsCompleted),(dst,duration,bytes)=>{
        if(preview!=null)preview.Cancel();
        // Any pre-trim compression result is no longer valid for this source.
        // Retain that file on disk and give the new job a unique output name.
-       j.Id=Guid.NewGuid().ToString("N");j.Source=dst;j.Output=null;j.SourceHash=null;j.OutputHash=null;j.Before=bytes;j.After=0;j.Backup=null;j.Target=null;j.Duration=duration;j.State="Ожидает";j.Note="Клип обрезан";pictures.Remove(j);trimmed=true;
+       j.Id=Guid.NewGuid().ToString("N");j.Source=dst;j.Output=null;j.SourceHash=null;j.OutputHash=null;j.Before=bytes;j.After=0;j.Backup=null;j.Target=null;j.Duration=duration;j.State="Ожидает";j.Note="Клип обрезан";pictures.Remove(j);previewRetry.Remove(j);trimmed=true;
        Save();
       }){Owner=this}.ShowDialog();
      }finally{watching=null;playingPreview=false;Buttons();if(trimmed){Render();Previews();}}
     }
    }catch(Exception e){Error(e.Message);}
   }
+  // Prefer the actual viewport, not the order in which the directories were scanned.
+  public static IEnumerable<Job> ThumbnailOrder(IList<Row> rows,int first,int count,IEnumerable<Job> all,bool includeBackground){
+   var used=new HashSet<Job>();
+   first=Math.Max(0,Math.Min(rows.Count,first));int end=Math.Min(rows.Count,first+Math.Max(0,count));
+   for(int i=first;i<end;i++){var r=rows[i];if(!r.Folder&&used.Add(r.J))yield return r.J;}
+   if(!includeBackground)yield break;
+   foreach(var row in rows)if(!row.Folder&&used.Add(row.J))yield return row.J;
+   foreach(var j in all)if(used.Add(j))yield return j;
+  }
+  bool MayPreview(Job j){
+   DateTime retry;
+   return j!=activeJob&&j!=replacing&&j!=watching&&!deleteLocks.Contains(j)&&!pictures.ContainsKey(j)&&(!previewRetry.TryGetValue(j,out retry)||retry<=DateTime.UtcNow);
+  }
+  async Task ReleaseThumbnail(Job j){
+   if(previewTask==null||preview==null)return;
+   if(previewJob!=j&&!String.Equals(previewPath,Row.Current(j),StringComparison.OrdinalIgnoreCase))return;
+   var task=previewTask;preview.Cancel();try{await task;}catch{}
+  }
   async void Previews(){
-   if(!available||busy||downloading)return;
-   if(preview!=null)preview.Cancel();preview=new CancellationTokenSource();var ct=preview.Token;
-   foreach(var j in q.Jobs.Where(x=>!pictures.ContainsKey(x)).ToArray()){
-    if(ct.IsCancellationRequested)return;
-    string file=Row.Current(j);double seconds=j.Duration;BitmapImage frame=null;
-    try{
-     await Task.Run(()=>{
-      if(seconds<=0)seconds=Core.Probe(file,ct).Duration;
-      string tmp=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".jpg");
-      try{
-       Core.Run(Core.FFmpeg,new[]{"-nostdin","-v","error","-n","-ss",seconds>=2?"1":"0","-i",file,"-frames:v","1","-vf","scale=128:72:force_original_aspect_ratio=decrease",tmp},ct);
-       var b=new BitmapImage();b.BeginInit();b.CacheOption=BitmapCacheOption.OnLoad;b.UriSource=new Uri(tmp);b.EndInit();b.Freeze();frame=b;
-      }finally{if(File.Exists(tmp))File.Delete(tmp);}
-     },ct);
-    }catch(OperationCanceledException){return;}catch(Exception e){Core.Log(e.Message);}
-    if(ct.IsCancellationRequested)return;
-    await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
-    if(ct.IsCancellationRequested)return;
-    j.Duration=seconds;pictures[j]=frame;
-    Row row;if(jobRows.TryGetValue(j,out row)){row.Thumb=frame;row.RefreshPreview();}
-    string dir=Path.GetDirectoryName(j.Source);
-    while(dir!=null&&dirRows.TryGetValue(dir,out row)){row.RefreshPreview();dir=Path.GetDirectoryName(dir);}
+   if(closingPreviews||!available||scanning||downloading||previewTask!=null||tree==null)return;
+   // Re-evaluate the viewport for every image, including while encoding.
+   var viewer=Child<ScrollViewer>(grid);int first=0,count=20;
+   if(viewer!=null){first=(int)Math.Max(0,Math.Floor(viewer.VerticalOffset/Math.Max(1,grid.RowHeight)));count=Math.Max(3,(int)Math.Ceiling(viewer.ViewportHeight/Math.Max(1,grid.RowHeight))+3);}
+   var rows=grid.Items.Cast<Row>().ToList();
+   var j=ThumbnailOrder(rows,first,count,q.Jobs,!busy).FirstOrDefault(MayPreview);
+   if(j==null){
+    if(durationDirty&&sort=="Duration"&&dragStart==null){durationDirty=false;lastDurationSort=DateTime.UtcNow;Render();}
+    return;
    }
-   if(sort=="Duration"&&dragStart==null)Render();
+   string file=Row.Current(j);double seconds=j.Duration;
+   var cts=new CancellationTokenSource();preview=cts;previewJob=j;previewPath=file;
+   var ct=cts.Token;
+   try{
+    previewTask=Task.Run(()=>ThumbnailCache.Load(file,seconds,ct),ct);
+    ThumbnailResult result=await previewTask;
+    if(ct.IsCancellationRequested||closingPreviews||!q.Jobs.Contains(j)||!String.Equals(file,Row.Current(j),StringComparison.OrdinalIgnoreCase))return;
+    if(result.Frame!=null){
+     if(j.Duration!=result.Duration){j.Duration=result.Duration;durationDirty=true;}
+     pictures[j]=result.Frame;previewRetry.Remove(j);
+     Row row;if(jobRows.TryGetValue(j,out row)){row.Thumb=result.Frame;row.RefreshPreview();}
+     string dir=Path.GetDirectoryName(j.Source);
+     while(dir!=null&&dirRows.TryGetValue(dir,out row)){row.RefreshPreview();dir=Path.GetDirectoryName(dir);}
+    }else previewRetry[j]=DateTime.UtcNow.AddSeconds(60);
+   }catch(OperationCanceledException){if(!ct.IsCancellationRequested)previewRetry[j]=DateTime.UtcNow.AddSeconds(60);}
+   catch(Exception e){previewRetry[j]=DateTime.UtcNow.AddSeconds(60);Core.Log("Миниатюра "+file+": "+e.Message);}
+   finally{
+    previewTask=null;previewJob=null;previewPath=null;preview=null;cts.Dispose();
+    if(!closingPreviews&&!scanning&&!downloading){
+     if(durationDirty&&sort=="Duration"&&dragStart==null&&(DateTime.UtcNow-lastDurationSort).TotalSeconds>5){durationDirty=false;lastDurationSort=DateTime.UtcNow;Render();}
+     // Allow input/scrolling before choosing the next clip.
+     Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(Previews));
+    }
+   }
   }
   async void Work(IEnumerable<Job> input,bool replace,bool ready){
    if(busy||downloading)return;
@@ -487,6 +524,7 @@ namespace GameClips {
      if(!q.Jobs.Contains(j)||!(ready?j.State=="Готов"&&!j.Test:replace?Batch(j):Eligible(j)))continue;
      activeJob=j;activeBytes=j.Before;activeProgress=0;Buttons();progress.Set(0,true);
      try{
+      await ReleaseThumbnail(j);ct.ThrowIfCancellationRequested();
       if(j.State!="Готов"){
        bool fast=Core.Fast;activeClock=Stopwatch.StartNew();j.State="Обработка";Save();UpdateRow(j);
        var report=new Progress<Tuple<string,double>>(x=>{if(activeJob==j){feedback.Text=prefix+x.Item1;activeProgress=x.Item2;progress.Set(x.Item2);}});
@@ -504,7 +542,7 @@ namespace GameClips {
        feedback.Text=prefix+"Проверка и замена";
        while(watching==j){feedback.Text=prefix+"Закройте просмотр для замены";await Task.Delay(150,ct);}
        replacing=j;try{await Task.Run(()=>Core.ReplaceOriginal(j,ct,()=>Dispatcher.Invoke(new Action(Save))));}
-       finally{replacing=null;}UpdateRow(j);
+       finally{replacing=null;}if(j.State=="Заменён"){pictures.Remove(j);previewRetry.Remove(j);Row row;if(jobRows.TryGetValue(j,out row)){row.Thumb=null;row.RefreshPreview();}}UpdateRow(j);
       }
      }finally{activeJob=null;activeClock=null;activeProgress=0;activeBytes=0;Buttons();RefreshEstimate();}
     }
@@ -547,11 +585,14 @@ namespace GameClips {
    try{
     if(!Confirm("Удалить клипы с диска?", "Удерживайте левую кнопку мыши 3 секунды. Windows отправит файлы в корзину, если она доступна. Возможна потеря без восстановления. Отдельные сжатые копии останутся.\n\n"+string.Join("\n",files),"Удалить   •   3 с",true))return;
     if(!jobs.All(j=>CanMutate(j)&&j!=watching))return;
-    if(preview!=null)preview.Cancel();
+    if(preview!=null&&files.Contains(previewPath,StringComparer.OrdinalIgnoreCase)){
+     var task=previewTask;preview.Cancel();
+     if(task!=null){try{if(!task.Wait(2000))throw new IOException("Миниатюра ещё загружает файл. Повторите удаление через несколько секунд.");}catch(AggregateException){}}
+    }
     foreach(string file in files){
      if(!Core.IsCandidate(file)||!File.Exists(file)||(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)throw new IOException("Проверьте файл: "+file);
      FileSystem.DeleteFile(file,UIOption.OnlyErrorDialogs,RecycleOption.SendToRecycleBin,UICancelOption.ThrowException);
-     if(!File.Exists(file))foreach(var j in jobs.Where(x=>String.Equals(Row.Current(x),file,StringComparison.OrdinalIgnoreCase))){q.Jobs.Remove(j);pictures.Remove(j);}
+     if(!File.Exists(file))foreach(var j in jobs.Where(x=>String.Equals(Row.Current(x),file,StringComparison.OrdinalIgnoreCase))){q.Jobs.Remove(j);pictures.Remove(j);previewRetry.Remove(j);}
     }
     if(!busy)feedback.Text="Удалено клипов: "+files.Length;
    }catch(Exception e){Error(e.Message);}finally{

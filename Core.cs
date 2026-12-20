@@ -170,9 +170,9 @@ namespace GameClips {
    b.Append('\\',sl*2);b.Append('"');return b.ToString();
   }
   public static string Args(IEnumerable<string> a){return string.Join(" ",a.Select(Quote));}
-  public static string Run(string exe,IEnumerable<string> args,CancellationToken cancel,Action<string> progress=null){
+  public static string Run(string exe,IEnumerable<string> args,CancellationToken cancel,Action<string> progress=null,bool logCommand=true){
    cancel.ThrowIfCancellationRequested();
-   string cmd=Args(args);Log(Path.GetFileName(exe)+" "+cmd);
+   string cmd=Args(args);if(logCommand)Log(Path.GetFileName(exe)+" "+cmd);
    var stdout=new StringBuilder();var stderr=new StringBuilder();
    using(var p=new Process()){
     p.StartInfo=new ProcessStartInfo(exe,cmd){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
@@ -182,7 +182,7 @@ namespace GameClips {
     p.BeginOutputReadLine();p.BeginErrorReadLine();
     using(cancel.Register(()=>{try{if(!p.HasExited)p.Kill();}catch{}})){p.WaitForExit();p.WaitForExit();}
     cancel.ThrowIfCancellationRequested();
-    if(stderr.Length>0)Log(stderr.ToString().Trim());
+    if(stderr.Length>0&&logCommand)Log(stderr.ToString().Trim());
     if(p.ExitCode!=0)throw new IOException(Path.GetFileName(exe)+" завершился с кодом "+p.ExitCode+": "+stderr.ToString().Trim());
     return stdout.ToString();
    }

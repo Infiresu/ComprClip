@@ -50,6 +50,13 @@ class SmokeTest {
    var active=typeof(MainForm).GetField("activeJob",flags);
    var canMutate=typeof(MainForm).GetMethod("CanMutate",flags);
    var files=list.Items.Cast<Row>().Where(r=>!r.Folder).ToArray();
+   var thumbnailRows=list.Items.Cast<Row>().ToList();
+   var thumbnailAll=files.Select(r=>r.J).ToArray();
+   var prioritized=MainForm.ThumbnailOrder(thumbnailRows,3,1,thumbnailAll,true).ToArray();
+   if(prioritized.Length!=3||prioritized[0]!=files[2].J||prioritized.Distinct().Count()!=3)throw new Exception("Thumbnail viewport priority failed");
+   if(!MainForm.ThumbnailOrder(thumbnailRows,3,1,thumbnailAll,false).SequenceEqual(new[]{files[2].J}))throw new Exception("Thumbnail busy viewport failed");
+   Console.WriteLine("Passed: thumbnail viewport first, no duplicate jobs, visible-only during encoding");
+
    select.Invoke(w,new object[]{files[0],false,false});
    select.Invoke(w,new object[]{files[2],true,false});
    if(list.SelectedItems.Count!=2||!list.SelectedItems.Contains(files[0])||!list.SelectedItems.Contains(files[2]))throw new Exception("Ctrl point selection failed");
