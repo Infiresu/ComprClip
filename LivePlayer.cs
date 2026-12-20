@@ -32,9 +32,11 @@ namespace GameClips {
   static long Now{get{return DateTime.UtcNow.Ticks/TimeSpan.TicksPerMillisecond;}}
   void AddChannels(){
    if(!all||channels.Count>0)return;
+   var tracks=main.Tracks().Where(t=>t.Id>=0).ToArray();
+   if(tracks.Length<count)return;
    try{
     for(int i=1;i<count;i++){
-     var p=new VlcPlayer(path,IntPtr.Zero,dummy,true,i,main);
+     var p=new VlcPlayer(path,IntPtr.Zero,dummy,true,-1,main,tracks[i].Id);
      var c=new Channel{Player=p,Index=i};channels.Add(c);
      p.SetVolume(0);p.Mute(true);p.Play();p.Mute(true);
     }
@@ -90,8 +92,11 @@ namespace GameClips {
    if(time<0)return;
    foreach(var c in channels){
     var p=c.Player;
-    if(p.State==6||p.State==5){
-     p.Stop();p.Play();p.Mute(true);c.Ready=false;c.LastSync=now;
+    if((p.State==6||p.State==5)&&now-c.LastSync>800){
+     // An ended input is not ready: restart with default stream selection once,
+     // then switch by the actual VLC track ID after opening.
+     p.Dispose();p=new VlcPlayer(path,IntPtr.Zero,dummy,true,-1,main);c.Player=p;
+     p.Play();p.Mute(true);c.Ready=false;c.LastSync=now;
     }
     if(p.State!=3&&p.State!=4)continue;
     var tracks=p.Tracks().Where(t=>t.Id>=0).ToArray();

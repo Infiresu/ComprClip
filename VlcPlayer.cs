@@ -75,15 +75,16 @@ namespace GameClips {
     return libvlc_new(ptrs.Count,argv);
    }finally{if(argv!=IntPtr.Zero)Marshal.FreeHGlobal(argv);foreach(var p in ptrs)Marshal.FreeHGlobal(p);}
   }
-  public VlcPlayer(string path,IntPtr hwnd,bool dummy=false,bool audioOnly=false,int ordinal=-1,VlcPlayer shared=null){
+  public VlcPlayer(string path,IntPtr hwnd,bool dummy=false,bool audioOnly=false,int ordinal=-1,VlcPlayer shared=null,int trackId=-1){
    Load();
    try{
     instance=shared==null?CreateInstance(dummy):shared.instance;
     if(shared!=null&&instance!=IntPtr.Zero)libvlc_retain(instance);if(instance==IntPtr.Zero)throw new IOException("Не удалось запустить проигрыватель.");
     IntPtr pp=Utf8(Path.GetFullPath(path)),media=IntPtr.Zero;
     try{media=libvlc_media_new_path(instance,pp);if(media==IntPtr.Zero)throw new IOException("Не удалось открыть видео.");
-     if(audioOnly)Option(media,":no-video");
-     if(ordinal>=0)Option(media,":audio-track="+ordinal);
+     if(audioOnly){Option(media,":no-video");Option(media,":audio");}
+     if(trackId>=0)Option(media,":audio-track-id="+trackId);
+     else if(ordinal>=0)Option(media,":audio-track="+ordinal);
      if(dummy)Option(media,":avcodec-hw=none");
      player=libvlc_media_player_new_from_media(media);if(player==IntPtr.Zero)throw new IOException("Не удалось создать проигрыватель.");
     }finally{Marshal.FreeHGlobal(pp);if(media!=IntPtr.Zero)libvlc_media_release(media);}
