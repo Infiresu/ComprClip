@@ -15,10 +15,11 @@ namespace GameClips {
   }
   public static bool Waiting(WorkMode mode,bool game,uint idleMs){return mode==WorkMode.IdleOnly&&(game||idleMs<120000);}
   public static int SpeedGroup(WorkMode mode){return mode==WorkMode.IdleOnly?0:(int)mode;}
+  public static int EstimateGroup(WorkMode mode){return mode==WorkMode.Gaming?3:SpeedGroup(mode);}
   // Three speed modes share a running encoder. Only idle-only waiting has
   // the existing stop/retry semantics (no work while the user is active).
   public static bool NeedsRestart(WorkMode attempt,WorkMode requested,bool waiting){return waiting;}
-  public static int Rate(WorkMode mode){return mode==WorkMode.Balanced?2:mode==WorkMode.Gaming?1:0;}
+  public static double Rate(WorkMode mode){return mode==WorkMode.Balanced?2:mode==WorkMode.Gaming?0.5:0;}
   public static string[] GameNames(string value){
    return (value??"").Split(new[]{';','\r','\n'},StringSplitOptions.RemoveEmptyEntries)
     .Select(x=>x.Trim().Trim('"')).Select(x=>{try{return Path.GetFileName(x);}catch{return "";}})

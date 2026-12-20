@@ -102,7 +102,7 @@ namespace GameClips {
    try{listener.Start();port=((IPEndPoint)listener.LocalEndpoint).Port;}finally{listener.Stop();}
    live.Begin(applied);
   }
-  public static int Speed(WorkMode mode){return mode==WorkMode.Gaming?1:mode==WorkMode.Balanced?2:UnlimitedSpeed;}
+  public static double Speed(WorkMode mode){return mode==WorkMode.Gaming?0.5:mode==WorkMode.Balanced?2:UnlimitedSpeed;}
   public static string Filter(WorkMode mode,int port){
    return "zmq=bind_address='tcp\\://127.0.0.1\\:"+port.ToString(CultureInfo.InvariantCulture)+"',"+Target+"=speed="+Speed(mode).ToString(CultureInfo.InvariantCulture);
   }

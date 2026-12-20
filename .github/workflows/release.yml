@@ -1,4 +1,4 @@
-name: ComprClip Windows release 0.7.4
+name: ComprClip Windows release 0.7.5
 on:
   push:
     branches: [main]
@@ -6,7 +6,7 @@ permissions:
   contents: write
 jobs:
   release:
-    if: github.event.head_commit.message == 'Release ComprClip 0.7.4'
+    if: github.event.head_commit.message == 'Release ComprClip 0.7.5'
     runs-on: windows-2022
     timeout-minutes: 12
     steps:
@@ -44,10 +44,10 @@ jobs:
       - name: Test native playback
         shell: pwsh
         run: ./tests/Playback.ps1
-      - name: Test upgrade from 0.7.3
+      - name: Test upgrade from 0.7.4
         shell: pwsh
         run: ./tests/Upgrade.ps1
       - name: Publish installer
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create v0.7.4 ComprClip-Setup.exe --target $env:GITHUB_SHA --title "ComprClip 0.7.4" --notes-file RELEASE.md
+        run: gh release create v0.7.5 ComprClip-Setup.exe --target $env:GITHUB_SHA --title "ComprClip 0.7.5" --notes-file RELEASE.md

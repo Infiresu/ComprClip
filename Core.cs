@@ -20,6 +20,7 @@ namespace GameClips {
   public string Backup {get;set;} public string Target {get;set;}
   public long Created {get;set;} public long Modified {get;set;}
   public double Duration {get;set;}
+  public string ForecastKey{get;set;} public double[] ForecastSamples{get;set;} public bool ForecastSkipped{get;set;}
  }
  public class CompressionSample {
   public string Engine{get;set;}
@@ -121,7 +122,7 @@ namespace GameClips {
     var durationSamples=samples.Where(x=>x.Duration>0).ToList();
     if(j.Duration>0&&durationSamples.Count>0)seconds=j.Duration*durationSamples.Sum(x=>x.Seconds)/durationSamples.Sum(x=>x.Duration);
     else if(before>0&&samples.Count>0)seconds=before*samples.Sum(x=>x.Seconds)/samples.Sum(x=>(double)x.Before);
-    if(fallback&&j.Duration>0&&seconds>=0)seconds=Math.Max(seconds,2*j.Duration/(speed==1?2:1));
+    if(fallback&&j.Duration>0&&seconds>=0)seconds=Math.Max(seconds,2*j.Duration/(speed==1?2:speed==3?0.5:1));
     else if(fallback)seconds=-1;
     if(j==active){
      double fraction=Math.Max(0,Math.Min(1,progress/100));
@@ -231,10 +232,21 @@ namespace GameClips {
    if(streams==null||streams.Length==0)throw new IOException("Нет медиапотоков");
    return new Media{Format=Dict(Get(root,"format")),Streams=streams.Select(Dict).ToList()};
   }
-  public static string Hash(string path,CancellationToken c){
+  public static string Hash(string path,CancellationToken c,LivePerformance live=null){
    using(var fs=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
    using(var sha=SHA256.Create()){
-    var buf=new byte[1024*1024];int n;while((n=fs.Read(buf,0,buf.Length))>0){c.ThrowIfCancellationRequested();sha.TransformBlock(buf,0,n,buf,0);}
+    var buf=new byte[1024*1024];int n;
+    while(true){
+     c.ThrowIfCancellationRequested();var tick=Stopwatch.StartNew();
+     n=fs.Read(buf,0,buf.Length);if(n==0)break;
+     sha.TransformBlock(buf,0,n,buf,0);
+     // Keep background integrity checks from monopolizing a disk while gaming.
+     // Check the live mode every few milliseconds, without pausing or restarting the file.
+     double ms=n/(32.0*1024*1024)*1000;
+     while(live!=null&&live.Mode==WorkMode.Gaming&&tick.Elapsed.TotalMilliseconds<ms){
+      if(c.WaitHandle.WaitOne(5))c.ThrowIfCancellationRequested();
+     }
+    }
     sha.TransformFinalBlock(new byte[0],0,0);return BitConverter.ToString(sha.Hash).Replace("-","");
    }
   }
@@ -326,11 +338,12 @@ namespace GameClips {
     if(S(x,"codec_type")!="video"&&S(x,"codec_type")!="audio"&&S(x,"codec_name")!=S(y,"codec_name"))throw new IOException("Изменился дополнительный поток");
    }
   }
-  public static void ProcessJob(Job j,CancellationToken c,Action<string,double> status,bool? fastOverride=null,LivePerformance live=null){
+  static string FormatForecastSize(double bytes){return bytes>=1073741824?(bytes/1073741824).ToString("0.##")+" ГБ":(bytes/1048576).ToString("0.##")+" МБ";}
+  public static void ProcessJob(Job j,CancellationToken c,Action<string,double> status,bool? fastOverride=null,LivePerformance live=null,int forecastMinimum=0,bool forceForecast=false){
    live=live??new LivePerformance(PerformancePolicy.Current);
    var elapsed=Stopwatch.StartNew();
    string partial=OutputName(j)+".partial.mp4";string output=OutputName(j);bool ownPartial=false;
-   j.Before=0;j.After=0;j.SourceHash=null;j.OutputHash=null;j.Output=null;
+   j.Before=0;j.After=0;j.SourceHash=null;j.OutputHash=null;j.Output=null;j.ForecastSkipped=false;
    try{
     if(!File.Exists(j.Source))throw new IOException("Исходник не найден (проверьте диск)");
     var fi=new FileInfo(j.Source);j.Before=fi.Length;j.Created=fi.CreationTimeUtc.Ticks;j.Modified=fi.LastWriteTimeUtc.Ticks;
@@ -345,13 +358,30 @@ namespace GameClips {
     j.Duration=m.Duration;if(m.Duration<=0||m.Rate<=0)throw new IOException("Не удалось определить длительность / FPS");
     if(File.Exists(output))throw new IOException("Выходной файл уже существует. Проверьте его вручную: "+output);
     if(File.Exists(partial))throw new IOException("Остался временный файл предыдущего запуска: "+partial+". Удалите его вручную после проверки.");
+    if(!j.Test&&!forceForecast&&forecastMinimum>0&&m.Duration>=Forecast.MinimumDuration){
+     try{
+      status("Предварительный анализ",1);
+      var forecast=Forecast.Check(j,m,fastOverride??Fast,forecastMinimum,c,live,(done,total)=>status("Предварительный анализ "+done+"/"+total,1+3.0*done/total));
+      if(forecast!=null){
+       Log("Прогноз экономии "+j.Source+": "+forecast.Saving.ToString("F1")+"%; оптимистичная оценка "+forecast.OptimisticSaving.ToString("F1")+"%");
+       if(forecast.ShouldSkip(forecastMinimum)){
+        var current=new FileInfo(j.Source);
+        if(current.Length!=j.Before||current.LastWriteTimeUtc.Ticks!=j.Modified)throw new IOException("Исходник изменился во время анализа");
+        j.ForecastSkipped=true;j.State="Пропуск";j.Note="По прогнозу: "+forecast.Saving.ToString("F1")+"% (≈ "+FormatForecastSize(forecast.Bytes)+"), порог "+forecastMinimum+"%";status("Пропуск по прогнозу",100);return;
+       }
+      }
+     }catch(OperationCanceledException){throw;}
+     catch(Exception e){Log("Предварительный анализ недоступен, обычное сжатие: "+e.Message);}
+    }
     long free=new DriveInfo(Path.GetPathRoot(j.Source)).AvailableFreeSpace;
     if(free<Math.Max(64L*1024*1024,j.Before+16L*1024*1024))throw new IOException("Мало свободного места для временного файла (нужно примерно как размер оригинала)");
-    status("Контрольная сумма исходника",2);j.SourceHash=Hash(j.Source,c);
+    status("Контрольная сумма исходника",4);j.SourceHash=Hash(j.Source,c,live);
     string expected=S(m.Video,"nb_frames");
     if(Num(expected)<=0){
      status("Подсчёт кадров исходника",4);
-     expected=S(Probe(j.Source,c,true,live).Video,"nb_read_frames");
+     int counted=0;
+     Run(FFmpeg,new[]{"-hide_banner","-v","error","-xerror","-nostdin","-i",j.Source,"-map","0:v:0","-fps_mode","passthrough","-progress","pipe:1","-nostats","-f","null","-"},c,line=>{if(line.StartsWith("frame="))int.TryParse(line.Substring(6).Trim(),out counted);},true,live,true);
+     expected=counted.ToString(CultureInfo.InvariantCulture);
     }
     int encoded=0,decoded=0;
     string ah=AudioHash(j.Source,m,c,live);
@@ -380,8 +410,8 @@ namespace GameClips {
     n.Video["nb_read_frames"]=decoded.ToString();Validate(m,n,j.Codec);
     status("Проверка неизменности аудио и исходника",94);
     if(AudioHash(partial,n,c,live)!=ah)throw new IOException("Контрольные суммы аудиопакетов различаются");
-    if(Hash(j.Source,c)!=j.SourceHash||File.GetLastWriteTimeUtc(j.Source).Ticks!=j.Modified)throw new IOException("Исходник изменился");
-    status("Фиксация результата",98);j.OutputHash=Hash(partial,c);
+    if(Hash(j.Source,c,live)!=j.SourceHash||File.GetLastWriteTimeUtc(j.Source).Ticks!=j.Modified)throw new IOException("Исходник изменился");
+    status("Фиксация результата",98);j.OutputHash=Hash(partial,c,live);
     File.SetCreationTimeUtc(partial,new DateTime(j.Created,DateTimeKind.Utc));File.SetLastWriteTimeUtc(partial,new DateTime(j.Modified,DateTimeKind.Utc));
     c.ThrowIfCancellationRequested();File.Move(partial,output);ownPartial=false;
     j.Output=output;j.State=j.Test?"Тест готов":"Готов";j.Note="Проверено. Оригинал сохранён.";status("Готово",100);
@@ -390,10 +420,10 @@ namespace GameClips {
    finally{Log("Время задания: "+elapsed.Elapsed+" / "+j.State);if(ownPartial){try{if(File.Exists(partial))File.Delete(partial);}catch(Exception ex){Log("Не удалён временный файл: "+ex.Message);}}}
   }
   // Removal is called only after explicit UI confirmation. Never overwrite another file.
-  public static void ReplaceOriginal(Job j,CancellationToken c,Action persist){
+  public static void ReplaceOriginal(Job j,CancellationToken c,Action persist,LivePerformance live=null){
    if(j.Test||j.State!="Готов"||string.IsNullOrEmpty(j.Output)||string.IsNullOrEmpty(j.SourceHash)||string.IsNullOrEmpty(j.OutputHash))throw new IOException("Нет проверенного основного результата");
    if(!File.Exists(j.Source)||!File.Exists(j.Output))throw new IOException("Исходник или результат отсутствует");
-   if(new FileInfo(j.Source).Length!=j.Before||new FileInfo(j.Output).Length!=j.After||Hash(j.Source,c)!=j.SourceHash||Hash(j.Output,c)!=j.OutputHash)throw new IOException("Контрольная сумма изменилась: замена запрещена");
+   if(new FileInfo(j.Source).Length!=j.Before||new FileInfo(j.Output).Length!=j.After||Hash(j.Source,c,live)!=j.SourceHash||Hash(j.Output,c,live)!=j.OutputHash)throw new IOException("Контрольная сумма изменилась: замена запрещена");
    if(j.After>=j.Before||100.0*(1-(double)j.After/j.Before)<j.MinSaving)throw new IOException("Экономия ниже порога");
    string target=Path.ChangeExtension(j.Source,".mp4");
    bool same=string.Equals(target,j.Source,StringComparison.OrdinalIgnoreCase);

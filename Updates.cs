@@ -11,8 +11,8 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
-[assembly:System.Reflection.AssemblyVersion("0.7.4.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.7.4.0")]
+[assembly:System.Reflection.AssemblyVersion("0.7.5.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.7.5.0")]
 [assembly:System.Reflection.AssemblyTitle("ComprClip")]
 [assembly:System.Reflection.AssemblyProduct("ComprClip")]
 [assembly:System.Reflection.AssemblyDescription("ComprClip — сжатие игровых клипов")]
@@ -21,7 +21,8 @@ namespace GameClips {
   const string DefaultRepository = "Infiresu/ComprClip";
   string prefs=Path.Combine(Core.Data,"settings.ini");
   int codec=0,cq=22,preset=6,min=15;
-  bool auto=true,checking;
+  bool auto=true,checking,forecastEnabled=true;
+  int forecastMinimum=15;
   string repo=DefaultRepository;
   void LoadPrefs(){
    if(!File.Exists(prefs))return;
@@ -31,7 +32,7 @@ namespace GameClips {
    if(int.TryParse(a[3],out v)&&v>=0&&v<=1)codec=v;
    if(int.TryParse(a[4],out v)&&v>=1&&v<=35)cq=v;
    if(int.TryParse(a[5],out v)&&v>=0&&v<=6)preset=v;
-   if(int.TryParse(a[6],out v)&&v>=15&&v<=95)min=v;
+   if(int.TryParse(a[6],out v)&&v>=1&&v<=95)min=v;
    if(a.Length>=12){
     int n;if(int.TryParse(a[7],out n)&&n>=0&&n<=3)mode=n;
     for(int i=1;i<=2;i++){
@@ -43,12 +44,13 @@ namespace GameClips {
     if(int.TryParse(a[12],out v)&&v>=0&&v<=3)performance=(WorkMode)v;
     automaticGaming=a[13]=="True";games=PerformancePolicy.GameNames(a[14]);
    }
+   if(a.Length>=17){forecastEnabled=a[15]=="True";if(int.TryParse(a[16],out v)&&v>=1&&v<=95)forecastMinimum=v;}
   }
   int mode,detected;
   int[] presets={6,2,6},levels={22,22,22};
   static readonly string[] engines={"nvenc","amf","qsv"},names={"NVIDIA NVENC","AMD AMF","Intel Quick Sync"};
   static readonly string[][] options={new[]{"p1","p2","p3","p4","p5","p6","p7"},new[]{"speed","balanced","quality"},new[]{"veryfast","faster","fast","medium","slow","slower","veryslow"}};
-  static void Assign(Job j,Job profile){j.Engine=profile.Engine;j.Codec=profile.Codec;j.CQ=profile.CQ;j.Preset=profile.Preset;j.MinSaving=profile.MinSaving;}
+  static void Assign(Job j,Job profile){if(j.ForecastSkipped){j.State="Ожидает";j.Note=null;j.ForecastSkipped=false;}j.Engine=profile.Engine;j.Codec=profile.Codec;j.CQ=profile.CQ;j.Preset=profile.Preset;j.MinSaving=profile.MinSaving;}
   async Task<Job> ResolveProfile(CancellationToken ct){
    int choice=mode;presets[0]=preset;levels[0]=cq;
    var candidates=Enumerable.Range(0,3).Select(i=>new Job{Engine=engines[i],Codec=codec==0?"HEVC":"AV1",CQ=levels[i],Preset=options[i][presets[i]],MinSaving=min}).ToArray();
@@ -155,7 +157,7 @@ namespace GameClips {
    var qualityLabel=new TextBlock{Margin=new Thickness(0,6,0,2)};panel.Children.Add(qualityLabel);
    var quality=new Slider{Minimum=1,Maximum=35,TickFrequency=1,IsSnapToTickEnabled=true,Height=23};Follow(quality);panel.Children.Add(quality);
    Action showQuality=()=>qualityLabel.Text="Качество "+new[]{"CQ","QP","ICQ"}[profileIndex]+"     "+qs[profileIndex];
-   quality.ValueChanged+=(sender,args)=>{qs[profileIndex]=(int)quality.Value;showQuality();};var saving=slide("Минимальная экономия, %     ",15,95,min);
+   quality.ValueChanged+=(sender,args)=>{qs[profileIndex]=(int)quality.Value;showQuality();};var saving=slide("Минимальная экономия, %     ",1,95,min);
    var fast=check("Быстрый NVENC  •  один проход",Core.Fast);
    refreshProfile=()=>{DropLabel(profileButton,names[profileIndex]+"   •   "+options[profileIndex][ps[profileIndex]]);quality.Value=qs[profileIndex];showQuality();fast.Visibility=profileIndex==0?Visibility.Visible:Visibility.Collapsed;};
    refreshProfile();
@@ -165,7 +167,7 @@ namespace GameClips {
    string[] descriptions={
     "Максимальная скорость. Переключение без перезапуска клипа, качество не меняется.",
     "До 2× скорости видео, низкий приоритет. Переключение без перезапуска клипа.",
-    "До 1× скорости видео, минимальный приоритет и пауза создания миниатюр. Переключение без перезапуска клипа.",
+    "До 0,5× скорости видео, минимальный приоритет, ограничение чтения при проверке и пауза миниатюр. Качество не меняется.",
     "Сжатие только после 2 минут без ввода. При игре или активности текущий клип приостанавливается и позже начинается заново."
    };
    var performanceHint=new TextBlock{Text=descriptions[performanceChoice],TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,4)};
@@ -194,6 +196,14 @@ namespace GameClips {
     var picker=new Microsoft.Win32.OpenFileDialog{Filter="Исполняемые файлы (*.exe)|*.exe",Multiselect=true};
     if(picker.ShowDialog(this)==true)gameList.Text=String.Join("; ",PerformancePolicy.GameNames(gameList.Text+";"+String.Join(";",picker.FileNames)));
    }));
+   section("Предварительный анализ");
+   var forecastCheck=check("Пропускать по прогнозу экономии",forecastEnabled);
+   forecastCheck.ToolTip="Пробное сжатие коротких фрагментов с текущим профилем. Исходник не меняется. Короткие клипы обрабатываются без прогноза.";
+   var forecastLimit=slide("Минимальная экономия по прогнозу, %     ",1,95,forecastMinimum);
+   forecastLimit.IsEnabled=forecastCheck.IsChecked==true;
+   forecastCheck.Checked+=(s,e)=>forecastLimit.IsEnabled=true;forecastCheck.Unchecked+=(s,e)=>forecastLimit.IsEnabled=false;
+   var forecastHint=new TextBlock{Text="Пропуск только при низкой экономии даже с запасом на погрешность. Фактический порог проверяется после полного сжатия.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,0)};
+   forecastHint.SetResourceReference(TextBlock.ForegroundProperty,"muted");panel.Children.Add(forecastHint);
    panel=leftPanel;
    var cacheRow=new DockPanel{Margin=new Thickness(0,8,0,0)};
    var clearCache=d.Btn("Очистить кэш миниатюр",()=>{});clearCache.Margin=new Thickness(0);clearCache.Padding=new Thickness(10,7,10,7);DockPanel.SetDock(clearCache,Dock.Right);cacheRow.Children.Add(clearCache);
@@ -222,9 +232,14 @@ namespace GameClips {
     try{
      persistAppearance();
      mode=engineChoice;presets=ps;levels=qs;codec=c;preset=ps[0];cq=qs[0];min=(int)saving.Value;auto=updates.IsChecked==true;Core.Fast=fast.IsChecked==true;
+     forecastEnabled=forecastCheck.IsChecked==true;forecastMinimum=(int)forecastLimit.Value;
+     foreach(var j in q.Jobs.Where(j=>j!=activeJob&&j.ForecastSkipped&&j.State=="Пропуск")){
+      var prediction=Forecast.Evaluate(j.ForecastSamples??new double[0],j.Before);
+      if(!forecastEnabled||prediction==null||!prediction.ShouldSkip(forecastMinimum)){j.ForecastSkipped=false;j.State="Ожидает";j.Note=null;}
+     }
      performance=(WorkMode)performanceChoice;automaticGaming=gameAuto.IsChecked==true;games=PerformancePolicy.GameNames(gameList.Text);activityVersion++;
      if(!automaticGaming&&performance!=WorkMode.IdleOnly){activity=new ActivitySample();lastGame=DateTime.MinValue;}else if(performance==WorkMode.IdleOnly)activity.Idle=0;
-     File.WriteAllLines(prefs,new[]{repo,auto.ToString(),Core.Fast.ToString(),codec.ToString(),cq.ToString(),preset.ToString(),min.ToString(),mode.ToString(),ps[1].ToString(),qs[1].ToString(),ps[2].ToString(),qs[2].ToString(),((int)performance).ToString(),automaticGaming.ToString(),String.Join(";",games)});
+     File.WriteAllLines(prefs,new[]{repo,auto.ToString(),Core.Fast.ToString(),codec.ToString(),cq.ToString(),preset.ToString(),min.ToString(),mode.ToString(),ps[1].ToString(),qs[1].ToString(),ps[2].ToString(),qs[2].ToString(),((int)performance).ToString(),automaticGaming.ToString(),String.Join(";",games),forecastEnabled.ToString(),forecastMinimum.ToString()});
      ApplyPerformance();RefreshPerformance();
      if(apply.IsChecked==true){
       var targets=Files();layout.IsEnabled=false;Job profile;
@@ -257,7 +272,7 @@ namespace GameClips {
     if(!busy)feedback.Text="Проверяю GitHub Releases…";
     ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
     using(var web=new WebClient()){
-     web.Headers["User-Agent"]="ComprClip/0.7.4";
+     web.Headers["User-Agent"]="ComprClip/0.7.5";
      var json=await web.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/"+source+"/releases/latest"));
      if(!IsVisible||busy||playingPreview)return;
      var release=Core.Dict(new JavaScriptSerializer().DeserializeObject(json));
@@ -274,7 +289,7 @@ namespace GameClips {
      if(busy||playingPreview)return;downloading=true;Buttons();progress.Set(0,true);
      file=Path.Combine(Path.GetTempPath(),"ComprClip-"+Guid.NewGuid().ToString("N")+".exe");
      web.DownloadProgressChanged+=(s,e)=>{if(IsVisible&&downloading){feedback.Text="Загрузка "+e.ProgressPercentage+"%";progress.Set(e.ProgressPercentage*.95);}};
-     web.Headers["User-Agent"]="ComprClip/0.7.4";
+     web.Headers["User-Agent"]="ComprClip/0.7.5";
      await web.DownloadFileTaskAsync(new Uri("https://github.com/"+source+"/releases/download/"+Uri.EscapeDataString(tag)+"/ComprClip-Setup.exe"),file);
      feedback.Text="Проверка загруженного обновления…";progress.Set(97);
      string hash=await Task.Run(()=>Core.Hash(file,CancellationToken.None));

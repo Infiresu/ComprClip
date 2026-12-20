@@ -188,6 +188,7 @@ class SmokeTest {
    if(!(children[0] is Button)||(string)((Button)children[0]).Content!="Проверить обновления"||!(children[1] is CheckBox)||(string)((CheckBox)children[1]).Content!="Проверять обновления при запуске")throw new Exception("Update controls not grouped");
    var headings=children.OfType<TextBlock>().Where(t=>t.Text=="Внешний вид"||t.Text=="Кодировка").ToArray();
    if(headings.Length!=2||headings[0].Text!="Внешний вид"||headings[1].Text!="Кодировка"||Array.IndexOf(children,headings[0])!=2)throw new Exception("Settings headings missing");
+   if(!children.OfType<Slider>().Any(sl=>sl.Minimum==1&&sl.Maximum==95)||!right.Children.OfType<Slider>().Any(sl=>sl.Minimum==1&&sl.Maximum==95)||!right.Children.OfType<CheckBox>().Any(b=>Equals(b.Content,"Пропускать по прогнозу экономии")))throw new Exception("Forecast settings or actual minimum 1% missing");
    var apply=children.OfType<CheckBox>().Single(b=>(string)b.Content=="Применить к выделенным ожидающим клипам");
    if(Array.IndexOf(children,apply)<=Array.IndexOf(children,headings[1]))throw new Exception("Apply settings outside encoding group");
    if(((TextBlock)right.Children[0]).Text!="Производительность")throw new Exception("Performance category not in right column");

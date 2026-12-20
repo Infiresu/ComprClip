@@ -17,10 +17,16 @@ class PlaybackTest{
    var result=LivePacer.AddFilter(command,m,55555);
    int pos=result.IndexOf("-vf"),original=command.IndexOf("-vf");
    string filter=LivePacer.Filter(m,55555);
-   Require(filter.Contains("127.0.0.1")&&filter.EndsWith("speed="+LivePacer.Speed(m))&&result.IndexOf("-readrate")==-1,"Invalid live pacing");
+   Require(filter.Contains("127.0.0.1")&&filter.EndsWith("speed="+LivePacer.Speed(m).ToString(System.Globalization.CultureInfo.InvariantCulture))&&result.IndexOf("-readrate")==-1,"Invalid live pacing");
    if(original>=0){Require(result[pos+1]==command[original+1]+","+filter,"Missing filter");result[pos+1]=command[original+1];}
    else result.RemoveRange(pos,2);
    Require(result.SequenceEqual(command),"Quality flags changed with performance mode");
+   var sample=Forecast.SampleArgs(command,3.2,3);
+   int seek=sample.IndexOf("-ss");Require(seek>=0&&sample[seek+1]=="3.2"&&sample[seek+2]=="-i"&&sample[sample.IndexOf("-t")+1]=="3","Invalid probe seek or duration");
+   sample.RemoveRange(seek,2);sample.RemoveRange(sample.IndexOf("-t"),2);
+   int map=sample.IndexOf("-map");sample.RemoveRange(map,4);sample.InsertRange(map,new[]{"-map","0"});
+   sample[sample.IndexOf("-map_metadata")+1]="0";sample[sample.IndexOf("-map_chapters")+1]="0";
+   Require(sample.SequenceEqual(command),"Sample changed codec quality flags");
   }
  }
  static string Streams(string file,string map){
@@ -67,6 +73,29 @@ class PlaybackTest{
   Require(Streams("live-base.mp4","0")==Streams("live-switch.mp4","0")&&Streams(input,"0:a")==Streams("live-switch.mp4","0:a"),"Live switch altered encoded packets or audio");
   File.Delete("live-base.mp4");File.Delete("live-switch.mp4");
   Console.WriteLine("Passed: real FFmpeg live maximum -> gaming -> balanced -> maximum; continuous frames and identical video/audio packet hashes");
+ }
+ static void TestForecast(string input){
+  var j=new Job{Before=1000000};int reads=0;
+  Func<int,double> bad=i=>{reads++;return .995;};
+  var low=Forecast.Measure(j,"a",15,bad,(done,total)=>{});
+  Require(low.ShouldSkip(15)&&!low.ShouldSkip(1)&&Math.Abs(low.Saving-.5)<.001&&reads==5,"Low-saving clip prediction");
+  var cached=Forecast.Measure(j,"a",15,bad,(done,total)=>{});
+  Require(cached.ShouldSkip(15)&&reads==5,"Forecast cache not reused");
+  var borderline=Forecast.Measure(j,"b",15,i=>{reads++;return .875;},(done,total)=>{});
+  Require(!borderline.ShouldSkip(15)&&reads==13&&j.ForecastSamples.Length==8,"Borderline prediction not extended");
+  var good=Forecast.Measure(j,"c",15,i=>.40,(done,total)=>{});
+  Require(!good.ShouldSkip(15)&&Math.Abs(good.Saving-60)<.01,"Good candidate skipped");
+  var varied=Forecast.Evaluate(new[]{.5,1.1,.95,1.05,1.0},1000000);
+  Require(!varied.ShouldSkip(15),"Variable clip skipped too aggressively");
+  var ct=CancellationToken.None;
+  var before=Core.Hash(input,ct);
+  var args=new[]{"-nostdin","-v","error","-i",input,"-map","0","-map_metadata","0","-map_chapters","0","-c","copy","-c:v","libx264","-preset","fast","-crf","22","-vf",Core.ClockFilter,"-fps_mode","passthrough","-f","mp4","forecast-test.mp4"};
+  Core.Run(Core.FFmpeg,Forecast.SampleArgs(args,8.75,3),ct,null,true,new LivePerformance(WorkMode.Maximum),true);
+  var media=Core.Probe("forecast-test.mp4",ct,true);
+  Require(media.Audio.Count==2&&Math.Abs(Core.Num(Core.S(media.Video,"duration"))-3)<.15&&Core.S(media.Video,"nb_read_frames")=="90","Actual preflight sample did not preserve streams or duration");
+  Require(Core.Hash(input,ct)==before,"Forecast changed source");
+  File.Delete("forecast-test.mp4");
+  Console.WriteLine("Passed: adaptive forecast, skip guard, threshold, cache, real sample and original file preservation");
  }
  static void TestWorkerParent(string source,string pidfile){
   Core.Tools();
@@ -125,12 +154,14 @@ class PlaybackTest{
   string unpaced=Core.Run(Core.FFmpeg,paceCmd,ct);
   var clock=System.Diagnostics.Stopwatch.StartNew();
   string paced=Core.Run(Core.FFmpeg,paceCmd,ct,null,true,new LivePerformance(WorkMode.Gaming),true);
-  Require(unpaced==paced&&clock.Elapsed.TotalSeconds>=1.0,"Pacing lost frames or did not limit reading");
+  Require(unpaced==paced&&clock.Elapsed.TotalSeconds>=2.0,"Pacing lost frames or did not limit reading");
   using(var cancellation=new CancellationTokenSource(250)){
    bool interrupted=false;try{using(PerformancePolicy.Enter(WorkMode.Gaming))Core.Run(Core.FFmpeg,paceCmd,cancellation.Token,null,true,new LivePerformance(WorkMode.Gaming),true);}catch(OperationCanceledException){interrupted=true;}
    Require(interrupted&&PerformancePolicy.Current==WorkMode.Maximum,"Paced process cancellation and scope cleanup");
   }
   TestLiveSwitch(args[0]);
+  TestForecast(args[0]);
+  Require(LivePacer.Speed(WorkMode.Gaming)==.5&&LivePacer.Speed(WorkMode.Balanced)==2&&PerformancePolicy.EstimateGroup(WorkMode.Gaming)==3,"Gaming throttle or new timing group missing");
   Console.WriteLine("Passed: performance policy, argument integrity, real FFmpeg pacing and cancellation");
   Console.WriteLine("Passed: NVENC compatibility and FFmpeg AMF/QSV options");
   string thumbFile="thumb-fixture.mp4";
