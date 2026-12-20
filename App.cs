@@ -78,7 +78,7 @@ namespace GameClips {
   void Error(string s){MessageBox.Show(this,s,"ComprClip",MessageBoxButton.OK,MessageBoxImage.Warning);}
   void Save(){Core.Save(q);}
   public MainForm(){
-   Title="ComprClip 0.7.0";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
+   Title="ComprClip 0.7.1";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
    SourceInitialized+=(s,e)=>ApplyMinimumSize();LocationChanged+=(s,e)=>ApplyMinimumSize();
    using(var stream=Resource("Main"))root=(Grid)XamlReader.Load(stream);var shell=new Grid();shell.Children.Add(root);Content=shell;
    Get<Image>("Logo").Source=Icon;
@@ -162,7 +162,7 @@ namespace GameClips {
      if(Selected().Any(x=>!x.Folder))return;
      var dirs=Selected().Select(x=>x.Dir).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
      Item(m,"Показать в проводнике",()=>RevealFolders(dirs));
-     Item(m,"Развернуть все папки",()=>{folded.Clear();filterFolded.Clear();Render();});
+     Item(m,FolderToggleLabel(),ToggleAllFolders);
      if(!busy&&!downloading&&DirectoryRow()!=null&&stateFilter==null)Item(m,"Убрать из очереди",()=>Remove(r.Jobs,r));
     }
     else{
@@ -283,6 +283,20 @@ namespace GameClips {
   ContextMenu Menu(){return new ContextMenu{Style=(Style)Resources[typeof(ContextMenu)]};}
   void Item(ContextMenu m,string label,Action act,bool enabled=true){
    var i=new MenuItem{Header=label,Style=(Style)Resources[typeof(MenuItem)],IsEnabled=enabled};i.Click+=(s,e)=>act();m.Items.Add(i);
+  }
+  IEnumerable<Row> ExpandableFolders(){
+   return tree.SelectMany(r=>r.Walk(true)).Where(r=>r.Folder&&r.Children.Count>0&&(stateFilter==null||r.Jobs.Any(j=>Row.Matches(j,stateFilter))));
+  }
+  string FolderToggleLabel(){
+   var closing=stateFilter==null?folded:filterFolded;
+   return ExpandableFolders().Any(r=>closing.Contains(r.Dir))?"Развернуть все папки":"Свернуть все папки";
+  }
+  void ToggleAllFolders(){
+   var closing=stateFilter==null?folded:filterFolded;
+   var dirs=ExpandableFolders().Select(r=>r.Dir).ToArray();
+   if(dirs.Any(closing.Contains))foreach(var dir in dirs)closing.Remove(dir);
+   else foreach(var dir in dirs)closing.Add(dir);
+   Render();
   }
   void SetFilter(string value,string label){
    if(stateFilter!=value){stateFilter=value;filterFolded.Clear();}

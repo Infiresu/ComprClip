@@ -137,6 +137,56 @@ class SmokeTest {
    Ui.SetAppearance(0,"Windows");
    Console.WriteLine("Passed: live light/dark palette and accent preference");
    Console.WriteLine("Passed: cell hit area, sorting indicator and equal title controls");
+   // Exercise the same label and command used by the folder context menu.
+   var toggle=typeof(MainForm).GetMethod("ToggleAllFolders",flags);
+   var toggleLabel=typeof(MainForm).GetMethod("FolderToggleLabel",flags);
+   var liveQueue=(QueueData)typeof(MainForm).GetField("q",flags).GetValue(w);
+   liveQueue.Jobs.Add(new Job{Id="nested",Source=Path.Combine(Core.Data,"sub","inner","clip.mp4"),State="Ошибка",Codec="HEVC",CQ=22});
+   typeof(MainForm).GetMethod("Render",flags).Invoke(w,null);
+   int expandedCount=list.Items.Count;
+   if(expandedCount!=7||(string)toggleLabel.Invoke(w,null)!="Свернуть все папки")throw new Exception("Expanded folder label incorrect");
+   toggle.Invoke(w,null);
+   if(list.Items.Count!=1||(string)toggleLabel.Invoke(w,null)!="Развернуть все папки")throw new Exception("Collapse all failed");
+   toggle.Invoke(w,null);
+   if(list.Items.Count!=expandedCount||(string)toggleLabel.Invoke(w,null)!="Свернуть все папки")throw new Exception("Expand all failed");
+   var folded=(System.Collections.Generic.HashSet<string>)typeof(MainForm).GetField("folded",flags).GetValue(w);
+   folded.Add(Path.Combine(Core.Data,"sub"));typeof(MainForm).GetMethod("Render",flags).Invoke(w,null);
+   if((string)toggleLabel.Invoke(w,null)!="Развернуть все папки")throw new Exception("Partial expansion label incorrect");
+   toggle.Invoke(w,null);
+   if(list.Items.Count!=expandedCount)throw new Exception("Partial expansion failed");
+   toggle.Invoke(w,null);
+   var setFilter=typeof(MainForm).GetMethod("SetFilter",flags);
+   setFilter.Invoke(w,new object[]{"Ошибки","Ошибки"});
+   if(list.Items.Count!=4)throw new Exception("Filtered folder view failed");
+   toggle.Invoke(w,null);
+   if(list.Items.Count!=1)throw new Exception("Filtered collapse failed");
+   toggle.Invoke(w,null);
+   if(list.Items.Count!=4)throw new Exception("Filtered expand failed");
+   setFilter.Invoke(w,new object[]{null,"Все клипы"});
+   if(list.Items.Count!=1)throw new Exception("Filter changed main folder expansion");
+   toggle.Invoke(w,null);
+   Console.WriteLine("Passed: expand and collapse all, nested directories, mixed state and independent filtered view");
+
+   // Inspect the actual settings overlay and verify order and footer alignment.
+   var shell=(Grid)w.Content;
+   typeof(MainForm).GetMethod("Preferences",flags).Invoke(w,null);
+   var overlay=(Grid)shell.Children[shell.Children.Count-1];
+   var card=(Border)overlay.Children[0];
+   var panel=(StackPanel)((ScrollViewer)card.Child).Content;
+   var children=panel.Children.Cast<UIElement>().ToArray();
+   if(!(children[1] is Button)||(string)((Button)children[1]).Content!="Проверить обновления"||!(children[2] is CheckBox)||(string)((CheckBox)children[2]).Content!="Проверять обновления при запуске")throw new Exception("Update controls not grouped");
+   var headings=children.OfType<TextBlock>().Where(t=>t.Text=="Внешний вид"||t.Text=="Кодировка").ToArray();
+   if(headings.Length!=2||headings[0].Text!="Внешний вид"||headings[1].Text!="Кодировка"||Array.IndexOf(children,headings[0])!=3)throw new Exception("Settings headings missing");
+   var apply=children.OfType<CheckBox>().Single(b=>(string)b.Content=="Применить к выделенным ожидающим клипам");
+   if(Array.IndexOf(children,apply)<=Array.IndexOf(children,headings[1]))throw new Exception("Apply settings outside encoding group");
+   var footer=children.Last() as DockPanel;
+   if(footer==null||footer.Children.Count!=2)throw new Exception("Settings footer missing");
+   var journal=footer.Children[0] as Button;var actions=footer.Children[1] as StackPanel;
+   if(journal==null||(string)journal.Content!="Журнал"||DockPanel.GetDock(journal)!=Dock.Right||actions==null||actions.Children.Count!=2||DockPanel.GetDock(actions)!=Dock.Left)throw new Exception("Journal and save/cancel not on same row");
+   if((string)((Button)actions.Children[0]).Content!="Сохранить"||(string)((Button)actions.Children[1]).Content!="Отмена")throw new Exception("Settings actions missing");
+   ((Button)actions.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   if(shell.Children.Count!=1)throw new Exception("Settings overlay not closed");
+   Console.WriteLine("Passed: settings category order, updates checkbox and right-aligned journal");
    w.Close();
   };app.Run(w);
  }
