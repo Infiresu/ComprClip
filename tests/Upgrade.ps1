@@ -1,11 +1,11 @@
-# Runs only in the clean CI user profile. Exercise a real 0.5.2 -> 0.6.0 upgrade.
+# Runs only in the clean CI user profile. Exercise a real 0.6.0 -> 0.6.1 upgrade.
 $ErrorActionPreference = 'Stop'
 $app = Join-Path $env:LOCALAPPDATA 'Programs/ComprClip/app'
 $data = Join-Path $env:LOCALAPPDATA 'ComprClip'
 if (Test-Path $app) { throw 'Upgrade test needs a fresh install directory' }
-$old = Join-Path $env:RUNNER_TEMP 'ComprClip-0.5.2.exe'
-Invoke-WebRequest 'https://github.com/Infiresu/ComprClip/releases/download/v0.5.2/ComprClip-Setup.exe' -OutFile $old
-if ((Get-FileHash $old).Hash -ne '2ba86bc57fdfd55b403ca002e042d164db1f9ebbe9b4fb2dfefc00d749e95187') { throw 'Previous installer checksum mismatch' }
+$old = Join-Path $env:RUNNER_TEMP 'ComprClip-0.6.0.exe'
+Invoke-WebRequest 'https://github.com/Infiresu/ComprClip/releases/download/v0.6.0/ComprClip-Setup.exe' -OutFile $old
+if ((Get-FileHash $old).Hash -ne '9faa053debed5e7963004501b6fcd20155b643aec228383b29139bcd97ed730b') { throw 'Previous installer checksum mismatch' }
 $zip = Join-Path $env:RUNNER_TEMP 'previous.zip'
 $asm = [Reflection.Assembly]::LoadFile($old)
 $stream = $asm.GetManifestResourceStream('payload')
@@ -36,10 +36,10 @@ try {
     throw 'Upgrade did not finish'
   }
   $version = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $app 'ComprClip.exe')).Version.ToString()
-  if ($version -ne '0.6.0.0') { throw "Unexpected installed version: $version" }
+  if ($version -ne '0.6.1.0') { throw "Unexpected installed version: $version" }
   if ((Get-Content $sentinel) -ne 'Keep user data' -or -not (Test-Path (Join-Path $data 'queue.json'))) { throw 'User data lost' }
-  if ((Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/ComprClip').DisplayVersion -ne '0.6.0') { throw 'Uninstall registration was not updated' }
-  Write-Host 'Passed: actual v0.5.2 -> v0.6.0 upgrade, inherited old working directory, waiting for old GUI, preserving data'
+  if ((Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/ComprClip').DisplayVersion -ne '0.6.1') { throw 'Uninstall registration was not updated' }
+  Write-Host 'Passed: actual v0.6.0 -> v0.6.1 upgrade, inherited old working directory, waiting for old GUI, preserving data'
 } finally {
   if (-not $p.HasExited) { $p.Kill() }
   if ($installer -and -not $installer.HasExited) { $installer.Kill() }

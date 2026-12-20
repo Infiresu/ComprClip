@@ -53,7 +53,7 @@ namespace GameClips {
   void Error(string s){MessageBox.Show(this,s,"ComprClip",MessageBoxButton.OK,MessageBoxImage.Warning);}
   void Save(){Core.Save(q);}
   public MainForm(){
-   Title="ComprClip 0.6.0";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
+   Title="ComprClip 0.6.1";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
    using(var stream=Resource("Main"))root=(Grid)XamlReader.Load(stream);var shell=new Grid();shell.Children.Add(root);Content=shell;
    Get<Image>("Logo").Source=Icon;
    var w=Get<StackPanel>("WindowButtons").Children;
@@ -77,7 +77,7 @@ namespace GameClips {
    a.Add(folder=Btn("Сжать всю папку",()=>Work(DirectoryRow().Walk(true).Where(x=>!x.Folder).Select(x=>x.J),true,false)));
    a.Add(all=Btn("Сжать всё в очереди",()=>Work(Ordered(),true,false),true));
    a.Add(free=Btn("Освободить место",()=>Work(Files(),true,true)));
-   a.Add(del=Btn("Удалить",()=>Delete(Files())));del.Foreground=Paint("#FFABA7");
+   a.Add(del=Btn("Удалить",()=>Delete(Files())));del.SetResourceReference(Button.ForegroundProperty,"danger");
    a.Add(stop=Btn("Стоп",()=>cancel.Cancel()));
    foreach(Button b in a)b.Margin=new Thickness(0,0,7,8);
    Column("Длительность","Duration",120);Column("Кодек / CQ","Codec",107);Column("До","Before",92);Column("После","After",92);
@@ -307,12 +307,12 @@ namespace GameClips {
   bool Confirm(string title,string text,string label,bool hold){
    StackPanel panel;var d=Dialog(title,out panel);
    panel.Children.Add(new ScrollViewer{MaxHeight=235,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=new TextBlock{Text=text,TextWrapping=TextWrapping.Wrap}});
-   var bar=new ProgressBar{Maximum=3000,Height=5,Background=Paint("#15FFFFFF"),BorderThickness=new Thickness(0),Foreground=Paint("#FF7777"),Margin=new Thickness(0,17,0,17),Opacity=hold?1:0};
-   panel.Children.Add(bar);
+   var bar=new ProgressBar{Maximum=3000,Height=5,BorderThickness=new Thickness(0),Foreground=Paint("#FF7777"),Margin=new Thickness(0,17,0,17),Opacity=hold?1:0};
+   bar.SetResourceReference(ProgressBar.BackgroundProperty,"line");panel.Children.Add(bar);
    var line=new StackPanel{Orientation=Orientation.Horizontal};panel.Children.Add(line);
    var yes=d.Btn(label,()=>{if(!hold)d.DialogResult=true;},true);line.Children.Add(yes);line.Children.Add(d.Btn("Отмена",d.Close));
    if(hold){
-    yes.Background=Paint("#FF8981");var clock=new Stopwatch();var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(20)};
+    yes.Background=Paint("#FF8981");yes.Foreground=Paint("#171722");var clock=new Stopwatch();var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(20)};
     Action reset=()=>{timer.Stop();clock.Reset();bar.Value=0;if(yes.IsMouseCaptured)yes.ReleaseMouseCapture();};
     yes.PreviewMouseLeftButtonDown+=(s,e)=>{e.Handled=true;if(yes.CaptureMouse()){clock.Restart();timer.Start();}};
     yes.PreviewMouseLeftButtonUp+=(s,e)=>reset();yes.MouseLeave+=(s,e)=>reset();yes.LostMouseCapture+=(s,e)=>reset();d.Deactivated+=(s,e)=>reset();d.Closed+=(s,e)=>reset();

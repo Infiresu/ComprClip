@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
-[assembly:System.Reflection.AssemblyVersion("0.6.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.6.1.0")]
 namespace GameClips {
  public partial class MainForm {
   const string DefaultRepository = "Infiresu/ComprClip";
@@ -30,13 +30,30 @@ namespace GameClips {
   void Apply(Job j){j.Codec=codec==0?"HEVC":"AV1";j.CQ=cq;j.Preset="p"+(preset+1);j.MinSaving=min;}
   void Preferences(){
    StackPanel panel;var d=Dialog("Настройки",out panel);
-   int c=codec,p=preset;
+   int c=codec,p=preset,theme=ThemeMode;
+   string accent=Accent;
+   var checkRelease=d.Btn("Проверить обновления",()=>{d.Close();CheckRelease(false);},true);checkRelease.Margin=new Thickness(0,0,0,12);panel.Children.Add(checkRelease);
    Action<string,string[],int,Action<int>> select=(label,items,index,set)=>{
     var b=d.Btn(label+"     "+items[index]+"    ⌄",()=>{});b.Margin=new Thickness(0,4,0,4);
     var menu=Menu();menu.PlacementTarget=b;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
     for(int i=0;i<items.Length;i++){int n=i;Item(menu,items[n],()=>{set(n);b.Content=label+"     "+items[n]+"    ⌄";});}
     b.Click+=(s,e)=>menu.IsOpen=true;panel.Children.Add(b);
    };
+   select("Тема",new[]{"Как в Windows","Тёмная","Светлая"},theme,x=>theme=x);
+   var colorRow=new DockPanel{Margin=new Thickness(0,4,0,10)};
+   var defaultColor=d.Btn("Как в Windows",()=>{});defaultColor.Margin=new Thickness(0);DockPanel.SetDock(defaultColor,Dock.Right);colorRow.Children.Add(defaultColor);
+   var colorButton=d.Btn("",()=>{});
+   Action showColor=()=>{
+    var swatch=new Border{Width=19,Height=19,CornerRadius=new CornerRadius(5),Background=new System.Windows.Media.SolidColorBrush(AccentColor(accent)),Margin=new Thickness(0,0,9,0)};
+    var content=new StackPanel{Orientation=Orientation.Horizontal};content.Children.Add(swatch);content.Children.Add(new TextBlock{Text=accent=="Windows"?"Акцент Windows":"Акцент "+accent,VerticalAlignment=VerticalAlignment.Center});colorButton.Content=content;
+   };
+   colorButton.Click+=(s,e)=>{
+    using(var picker=new System.Windows.Forms.ColorDialog{FullOpen=true}){
+     var color=AccentColor(accent);picker.Color=System.Drawing.Color.FromArgb(color.R,color.G,color.B);
+     if(picker.ShowDialog()==System.Windows.Forms.DialogResult.OK){accent=String.Format("#{0:X2}{1:X2}{2:X2}",picker.Color.R,picker.Color.G,picker.Color.B);showColor();}
+    }
+   };
+   defaultColor.Click+=(s,e)=>{accent="Windows";showColor();};showColor();colorRow.Children.Add(colorButton);panel.Children.Add(colorRow);
    select("Кодек",new[]{"HEVC","AV1"},c,x=>c=x);
    select("Пресет NVENC",new[]{"p1","p2","p3","p4","p5","p6","p7"},p,x=>p=x);
    Func<string,int,int,int,Slider> slide=(label,low,high,val)=>{
@@ -45,16 +62,15 @@ namespace GameClips {
     Follow(slider);slider.ValueChanged+=(s,e)=>text.Text=label+slider.Value;panel.Children.Add(slider);return slider;
    };
    var quality=slide("Качество CQ     ",1,35,cq);var saving=slide("Минимальная экономия, %     ",15,95,min);
-   Func<string,bool,CheckBox> check=(s,x)=>{var b=new CheckBox{Content=s,IsChecked=x,Foreground=Paint("White"),Margin=new Thickness(0,10,0,5)};panel.Children.Add(b);return b;};
+   Func<string,bool,CheckBox> check=(s,x)=>{var b=new CheckBox{Content=s,IsChecked=x,Margin=new Thickness(0,10,0,5)};b.SetResourceReference(CheckBox.ForegroundProperty,"fg");panel.Children.Add(b);return b;};
    var fast=check("Быстрый NVENC  •  один проход",Core.Fast);var updates=check("Проверять обновления при запуске",auto);
    var apply=check("Применить к выделенным ожидающим клипам",false);
    var line=new WrapPanel{Margin=new Thickness(0,18,0,12)};panel.Children.Add(line);
    line.Children.Add(d.Btn("Журнал",()=>Process.Start("explorer.exe",Core.Quote(Core.Data))));
-   line.Children.Add(d.Btn("Обновления",()=>{d.Close();CheckRelease(false);}));
-   line.Children.Add(d.Btn("Тест NVENC",()=>{d.Close();TestEncoder(c);}));
    line=new WrapPanel();panel.Children.Add(line);
    line.Children.Add(d.Btn("Сохранить",()=>{
     try{
+     SetAppearance(theme,accent);
      codec=c;preset=p;cq=(int)quality.Value;min=(int)saving.Value;auto=updates.IsChecked==true;Core.Fast=fast.IsChecked==true;
      File.WriteAllLines(prefs,new[]{repo,auto.ToString(),Core.Fast.ToString(),codec.ToString(),cq.ToString(),preset.ToString(),min.ToString()});
      if(apply.IsChecked==true)foreach(var j in Files().Where(Eligible))Apply(j);
@@ -63,7 +79,8 @@ namespace GameClips {
    },true));line.Children.Add(d.Btn("Отмена",d.Close));
    d.Content=null;
    var overlay=new Grid{Background=Paint("#73050914")};
-   var card=new Border{Background=Paint("#25273A"),CornerRadius=new CornerRadius(19),Width=510,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Child=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
+   var card=new Border{CornerRadius=new CornerRadius(19),Width=510,MaxHeight=Math.Max(200,ActualHeight-50),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Child=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
+   card.SetResourceReference(Border.BackgroundProperty,"card");
    overlay.Children.Add(card);var shell=(Grid)root.Parent;shell.Children.Add(overlay);System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(overlay,true);
    root.Effect=new System.Windows.Media.Effects.BlurEffect{Radius=6};root.IsEnabled=false;
    System.Windows.Input.KeyEventHandler escape=null;
@@ -71,11 +88,6 @@ namespace GameClips {
    PreviewKeyDown+=escape;
    d.Closed+=(s,e)=>{PreviewKeyDown-=escape;root.Effect=null;root.IsEnabled=true;shell.Children.Remove(overlay);};
    overlay.MouseLeftButtonDown+=(s,e)=>{if(e.OriginalSource==overlay)d.Close();};
-  }
-  async void TestEncoder(int c){
-   Start();var ct=cancel.Token;feedback.Text="Проверка NVENC…";
-   try{await Task.Run(()=>Core.Run(Core.FFmpeg,new[]{"-nostdin","-v","error","-f","lavfi","-i","color=size=1920x1080:rate=30","-frames:v","5","-c:v",c==0?"hevc_nvenc":"av1_nvenc","-f","null","-"},ct));feedback.Text="NVENC готов";}
-   catch(Exception e){feedback.Text="Тест прерван";Error(e.Message);}finally{End();}
   }
   async void CheckRelease(bool silent){
    if(checking||playingPreview)return;
@@ -87,7 +99,7 @@ namespace GameClips {
     feedback.Text="Проверяю GitHub Releases…";
     ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
     using(var web=new WebClient()){
-     web.Headers["User-Agent"]="ComprClip/0.6.0";
+     web.Headers["User-Agent"]="ComprClip/0.6.1";
      var json=await web.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/"+source+"/releases/latest"));
      if(!IsVisible)return;
      var release=Core.Dict(new JavaScriptSerializer().DeserializeObject(json));
@@ -103,7 +115,7 @@ namespace GameClips {
      if(busy||playingPreview||MessageBox.Show(this,"Скачать и установить ComprClip "+v+" из "+source+"? Программа перезапустится.","Обновление",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
      file=Path.Combine(Path.GetTempPath(),"ComprClip-"+Guid.NewGuid().ToString("N")+".exe");
      web.DownloadProgressChanged+=(s,e)=>{if(IsVisible)feedback.Text="Загрузка "+e.ProgressPercentage+"%";};
-     web.Headers["User-Agent"]="ComprClip/0.6.0";
+     web.Headers["User-Agent"]="ComprClip/0.6.1";
      await web.DownloadFileTaskAsync(new Uri("https://github.com/"+source+"/releases/download/"+Uri.EscapeDataString(tag)+"/ComprClip-Setup.exe"),file);
      string hash=await Task.Run(()=>Core.Hash(file,CancellationToken.None));
      if(!IsVisible)return;

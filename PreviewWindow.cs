@@ -8,24 +8,30 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Forms.Integration;
 using System.Windows.Threading;
+using System.Runtime.InteropServices;
+using System.Windows.Media;
 
 namespace GameClips {
  public sealed class PreviewWindow:Ui {
   readonly string path;
   readonly WindowsFormsHost host;
   readonly System.Windows.Forms.Panel video;
-  readonly Slider timeline,volume;
+  readonly Slider timeline,volume,zoomSlider;
+  readonly Button zoomButton;
+  readonly Grid layout;
+  double zoom=1,appliedZoom=-1;
+  long holdUntil;
+  bool canSeek;
   readonly TextBlock time,status,volumeLabel;
   readonly Button play,track;
   readonly DispatcherTimer timer;
-  VlcPlayer player;
+  LivePlayer player;
   bool updating,scrubbing,volumeApplied,closed;
   int tick,selectedTrack=Int32.MinValue;
   string trackSignature="";
   static int lastVolume=80;
   readonly System.Threading.CancellationTokenSource lifetime=new System.Threading.CancellationTokenSource();
-  string temporary;
-  bool mixed,exporting;
+  bool exporting;
   StackPanel editor;
   Slider left,right;
   TextBlock estimate;
@@ -33,7 +39,7 @@ namespace GameClips {
   long size;
   DateTime lastSeek;
   Button Glyph(string code,string hint,Action action){
-   var b=Btn(code,action);b.ToolTip=hint;b.FontFamily=new System.Windows.Media.FontFamily("Segoe MDL2 Assets");b.FontSize=19;b.Padding=new Thickness(10);b.Width=44;b.Height=42;b.Background=Paint("#10FFFFFF");return b;
+   var b=Btn(code,action);b.ToolTip=hint;b.FontFamily=new System.Windows.Media.FontFamily("Segoe MDL2 Assets");b.FontSize=19;b.Padding=new Thickness(10);b.Width=44;b.Height=42;b.Margin=new Thickness(0);return b;
   }
   Button Jump(int delta){
    var b=Glyph(delta<0?"\uE7A7":"\uE7A6",delta<0?"Назад на 10 секунд":"Вперёд на 30 секунд",()=>{if(player!=null)SeekTo(player.Time+delta*1000);});
@@ -44,15 +50,12 @@ namespace GameClips {
   }
   void SeekTo(long ms){
    if(player==null)return;
+   holdUntil=DateTime.UtcNow.Ticks+TimeSpan.FromMilliseconds(450).Ticks;
    if(player.State==6){player.Stop();player.Play();pending=ms;return;}
    player.Seek(Math.Max(0,Math.Min(player.Duration-1,ms)));
   }
   long pending=-1;
   static string Sec(double ms){return (ms/1000).ToString("0.000",System.Globalization.CultureInfo.InvariantCulture);}
-  public static void Mix(string source,string output,int n,System.Threading.CancellationToken ct){
-   string inputs=String.Concat(Enumerable.Range(0,n).Select(i=>"[0:a:"+i+"]"));
-   Core.Run(Core.FFmpeg,new[]{"-nostdin","-v","error","-n","-i",source,"-filter_complex",inputs+"amix=inputs="+n+":duration=longest:normalize=1[m]","-map","0:v:0","-map","[m]","-map","0:a","-c:v","copy","-c:a","copy","-c:a:0","aac","-b:a:0","256k","-disposition:a","0","-disposition:a:0","default","-metadata:s:a:0","title=Mix",output},ct);
-  }
   public static void Cut(string source,string output,double start,double end,System.Threading.CancellationToken ct){
    var m=Core.Probe(source,ct);
    if(end<=start||start<0)throw new IOException("Проверьте границы фрагмента");
@@ -91,12 +94,45 @@ namespace GameClips {
    }catch(OperationCanceledException){}catch(Exception e){if(!closed)MessageBox.Show(this,e.Message);}
    finally{try{File.Delete(tmp);}catch{}exporting=false;editor.IsEnabled=true;save.Content="Сохранить копию";}
   }
-  void Clean(){try{if(temporary!=null)File.Delete(temporary);}catch(Exception e){Core.Log(e.Message);}}
+  [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent,IntPtr child);
+  void WheelMessage(ref MSG msg,ref bool handled){
+   if(handled||msg.message!=0x20A||!IsActive||!video.IsHandleCreated)return;
+   var pos=System.Windows.Forms.Cursor.Position;
+   if(!video.RectangleToScreen(video.ClientRectangle).Contains(pos))return;
+   var h=video.Handle;
+   if(msg.hwnd!=h&&!IsChild(h,msg.hwnd)&&msg.hwnd!=new WindowInteropHelper(this).Handle)return;
+   int delta=(short)((msg.wParam.ToInt64()>>16)&65535);
+   WheelZoom(delta);handled=true;
+  }
+  void WheelZoom(int delta){if(delta!=0)zoomSlider.Value=Math.Max(1,Math.Min(4,zoomSlider.Value+delta/120.0*.15));}
+  void Fit(Core.Media media){
+   double w=Core.Num(Core.S(media.Video,"width")),h=Core.Num(Core.S(media.Video,"height"));
+   if(w<=0||h<=0)return;
+   var ratio=Core.S(media.Video,"display_aspect_ratio").Split(':');
+   double aspect=ratio.Length==2&&Core.Num(ratio[1])>0?Core.Num(ratio[0])/Core.Num(ratio[1]):w/h;
+   if(aspect<=0||double.IsNaN(aspect)||double.IsInfinity(aspect))aspect=w/h;
+   // Metadata rotation is exposed by ffprobe via the display matrix.
+   var data=Core.Get(media.Video,"side_data_list") as object[];
+   if(data!=null)foreach(var item in data){
+    double rot=Core.Num(Core.S(Core.Dict(item),"rotation"));
+    if(Math.Abs(rot)%180==90){aspect=1/aspect;break;}
+   }
+   var screen=System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(this).Handle).WorkingArea;
+   var transform=PresentationSource.FromVisual(this).CompositionTarget.TransformFromDevice;
+   var origin=transform.Transform(new Point(screen.Left,screen.Top));
+   var max=transform.Transform(new Point(screen.Width,screen.Height));
+   UpdateLayout();
+   double chromeW=ActualWidth-host.ActualWidth,chromeH=ActualHeight-host.ActualHeight;
+   double vw=Math.Min(max.X*.94-chromeW,(max.Y*.92-chromeH)*aspect);
+   vw=Math.Max(100,vw);
+   Width=Math.Max(MinWidth,vw+chromeW);Height=Math.Max(MinHeight,vw/aspect+chromeH);
+   Left=origin.X+(max.X-Width)/2;Top=origin.Y+(max.Y-Height)/2;
+  }
   public PreviewWindow(string file){
    path=file;Title=Path.GetFileName(file);
    Width=Math.Min(1100,SystemParameters.WorkArea.Width*.88);Height=Math.Min(760,SystemParameters.WorkArea.Height*.88);
-   MinWidth=710;MinHeight=490;WindowStartupLocation=WindowStartupLocation.CenterOwner;
-   var layout=new Grid{Margin=new Thickness(16,6,16,14)};
+   MinWidth=730;MinHeight=280;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+   layout=new Grid{Margin=new Thickness(16,6,16,14)};
    layout.RowDefinitions.Add(new RowDefinition{Height=new GridLength(42)});
    layout.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
    layout.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
@@ -109,31 +145,46 @@ namespace GameClips {
    video=new System.Windows.Forms.Panel{BackColor=System.Drawing.Color.Black};
    host.Child=video;Grid.SetRow(host,1);layout.Children.Add(host);
    var panel=new StackPanel();Grid.SetRow(panel,2);layout.Children.Add(panel);
-   status=new TextBlock{Text="Открываем видео…",Foreground=Paint("#A6A9B9"),Margin=new Thickness(0,0,0,4)};
-   panel.Children.Add(status);
+   status=new TextBlock{Text="Открываем видео…",Margin=new Thickness(0,0,0,4)};
+   status.SetResourceReference(TextBlock.ForegroundProperty,"muted");status.Height=21;panel.Children.Add(status);
    var times=new DockPanel();
-   time=new TextBlock{Text="00:00 / 00:00",Foreground=Paint("#D7D8E2"),Margin=new Thickness(0,0,0,4)};
+   time=new TextBlock{Text="00:00 / 00:00",Margin=new Thickness(0,0,0,4)};
    times.Children.Add(time);panel.Children.Add(times);
    timeline=new Slider{Minimum=0,Maximum=1,IsMoveToPointEnabled=true,IsEnabled=false,Margin=new Thickness(0,0,0,10)};
    panel.Children.Add(timeline);
-   timeline.PreviewMouseLeftButtonDown+=(s,e)=>scrubbing=true;
-   timeline.PreviewMouseLeftButtonUp+=(s,e)=>FinishSeek();
-   timeline.LostMouseCapture+=(s,e)=>FinishSeek();
    timeline.ValueChanged+=(s,e)=>{
     if(updating||player==null)return;
     time.Text=Stamp((long)timeline.Value)+" / "+Stamp(player.Duration);
     if(!scrubbing||(DateTime.UtcNow-lastSeek).TotalMilliseconds>=55){SeekTo((long)timeline.Value);lastSeek=DateTime.UtcNow;}
    };
-   var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};
-   play=Glyph("\uE769","Пуск / пауза",Toggle);play.Background=Paint("#584673");buttons.Children.Add(Jump(-10));play.IsEnabled=false;DockPanel.SetDock(play,Dock.Left);buttons.Children.Add(play);buttons.Children.Add(Jump(30));
-   track=Btn("Аудиодорожка  ⌄",AudioMenu);track.MinWidth=145;track.IsEnabled=false;DockPanel.SetDock(track,Dock.Right);
-   var vol=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
-   var mute=Glyph("\uE767","Громкость",()=>{volume.Value=volume.Value>0?0:Math.Max(1,lastVolume);});mute.ToolTip="Выключить или включить звук";vol.Children.Add(mute);
-   volume=new Slider{Minimum=0,Maximum=100,Value=lastVolume,Width=112,IsMoveToPointEnabled=true,VerticalAlignment=VerticalAlignment.Center};
-   vol.Children.Add(volume);volumeLabel=new TextBlock{Text=lastVolume+"%",MinWidth=44,Margin=new Thickness(7,0,12,0),VerticalAlignment=VerticalAlignment.Center};vol.Children.Add(volumeLabel);
+   var buttons=new Grid{Margin=new Thickness(0,0,0,0)};
+   buttons.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+   buttons.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+   buttons.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+   var center=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};
+   Grid.SetColumn(center,1);buttons.Children.Add(center);
+   play=Glyph("\uE768","Пуск / пауза",Toggle);play.SetResourceReference(Button.BackgroundProperty,"gold");play.SetResourceReference(Button.ForegroundProperty,"onAccent");play.Margin=new Thickness(7,0,7,0);
+   center.Children.Add(Jump(-10));play.IsEnabled=false;center.Children.Add(play);center.Children.Add(Jump(30));
+   var vol=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center};
+   buttons.Children.Add(vol);
+   track=Btn("Аудио  ⌄",AudioMenu);track.Width=112;track.Height=42;track.Padding=new Thickness(5,0,5,0);track.IsEnabled=false;track.Margin=new Thickness(0,0,5,0);vol.Children.Add(track);
+   var mute=Glyph("\uE767","Выключить или включить звук",()=>{volume.Value=volume.Value>0?0:Math.Max(1,lastVolume);});vol.Children.Add(mute);
+   volume=new Slider{Minimum=0,Maximum=100,Value=lastVolume,Width=68,IsMoveToPointEnabled=true,VerticalAlignment=VerticalAlignment.Center};
+   vol.Children.Add(volume);volumeLabel=new TextBlock{Text=lastVolume+"%",MinWidth=32,Margin=new Thickness(3,0,0,0),VerticalAlignment=VerticalAlignment.Center};vol.Children.Add(volumeLabel);
    volume.ValueChanged+=(s,e)=>{int v=(int)volume.Value;mute.Content=v==0?"\uE74F":"\uE767";if(v>0)lastVolume=v;volumeLabel.Text=v+"%";if(player!=null){player.SetVolume(v);player.Mute(v==0);}};
-   buttons.Children.Add(vol);buttons.Children.Add(track);
-   trim=Glyph("\uE8C6","Обрезать",Edit);buttons.Children.Add(trim);panel.Children.Add(buttons);
+   var rightGroup=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Center};
+   Grid.SetColumn(rightGroup,2);buttons.Children.Add(rightGroup);
+   zoomSlider=new Slider{Minimum=1,Maximum=4,Value=1,Width=86,Visibility=Visibility.Collapsed,VerticalAlignment=VerticalAlignment.Center,ToolTip="Масштаб 100–400%"};
+   rightGroup.Children.Add(zoomSlider);
+   zoomButton=Glyph("\uE71E","Масштаб",()=>{if(zoomSlider.IsVisible){zoomSlider.Value=1;zoomSlider.Visibility=Visibility.Collapsed;}else zoomSlider.Visibility=Visibility.Visible;});
+   rightGroup.Children.Add(zoomButton);
+   trim=Glyph("\uE8C6","Обрезать клип",Edit);trim.Margin=new Thickness(7,0,0,0);rightGroup.Children.Add(trim);
+   zoomSlider.ValueChanged+=(s,e)=>{zoom=zoomSlider.Value;zoomSlider.ToolTip=String.Format("{0:0}%",zoom*100);zoomButton.ToolTip="Масштаб "+zoomSlider.ToolTip;if(zoom>1)zoomSlider.Visibility=Visibility.Visible;if(player!=null&&player.Zoom(zoom))appliedZoom=zoom;};
+   Follow(zoomSlider);
+   host.PreviewMouseWheel+=(s,e)=>{WheelZoom(e.Delta);e.Handled=true;};
+   video.MouseWheel+=(s,e)=>WheelZoom(e.Delta);
+   ComponentDispatcher.ThreadFilterMessage+=WheelMessage;
+   panel.Children.Add(buttons);
    editor=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,8,0,0)};
    panel.Children.Add(editor);
    estimate=new TextBlock{HorizontalAlignment=HorizontalAlignment.Center};editor.Children.Add(estimate);
@@ -145,32 +196,25 @@ namespace GameClips {
    var tools=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};
    tools.Children.Add(Btn("Начало здесь",()=>left.Value=player.Time));tools.Children.Add(Btn("Конец здесь",()=>right.Value=player.Time));
    tools.Children.Add(save=Btn("Сохранить копию",Export,true));tools.Children.Add(Btn("Отмена",Edit));editor.Children.Add(tools);
-   Follow(timeline);Follow(volume);
+   Follow(timeline,drag=>{if(drag)scrubbing=true;else FinishSeek();});Follow(volume);
    timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(100)};timer.Tick+=(s,e)=>Tick();
    ContentRendered+=(s,e)=>{if(player==null&&!closed)Start();};
    PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){e.Handled=true;Close();}else if(e.Key==Key.Space&&!(Keyboard.FocusedElement is Button)&&!(Keyboard.FocusedElement is Slider)){e.Handled=true;Toggle();}};
-   Closing+=(s,e)=>{closed=true;lifetime.Cancel();timer.Stop();if(player!=null){player.Dispose();player=null;}Clean();};
+   Closing+=(s,e)=>{closed=true;lifetime.Cancel();timer.Stop();ComponentDispatcher.ThreadFilterMessage-=WheelMessage;if(player!=null){player.Dispose();player=null;}};
   }
   async void Start(){
-   var ct=lifetime.Token;string input=path;
+   var ct=lifetime.Token;
    try{
     size=new FileInfo(path).Length;
     var media=await System.Threading.Tasks.Task.Run(()=>Core.Probe(path,ct));
     if(closed)return;
-    if(media.Audio.Count>1){
-     status.Text="Сводим звуковые дорожки для просмотра…";
-     temporary=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".mkv");
-     try{await System.Threading.Tasks.Task.Run(()=>Mix(path,temporary,media.Audio.Count,ct));mixed=true;input=temporary;}
-     catch(OperationCanceledException){throw;}
-     catch(Exception err){Core.Log(err.ToString());Clean();if(!closed)MessageBox.Show(this,"Не удалось свести звук. Дорожки доступны отдельно.");}
-    }
-    if(closed){Clean();return;}
-    player=new VlcPlayer(input,video.Handle);player.Play();play.IsEnabled=true;timer.Start();
-   }catch(Exception e){Clean();if(!closed){Core.Log(e.ToString());status.Text=e.Message;}}
+    Fit(media);
+    player=new LivePlayer(path,video.Handle,media.Audio.Count);player.SetVolume((int)volume.Value);player.Play();play.IsEnabled=true;timer.Start();
+   }catch(Exception e){if(!closed){Core.Log(e.ToString());status.Text=e.Message;}}
   }
   void FinishSeek(){
    if(!scrubbing)return;scrubbing=false;
-   if(player!=null&&timeline.IsEnabled)player.Seek((long)timeline.Value);
+   if(player!=null)SeekTo((long)timeline.Value);
   }
   void Toggle(){
    if(player==null)return;
@@ -178,7 +222,7 @@ namespace GameClips {
     int state=player.State;
     if(state==3||state==1||state==2){player.Pause(true);play.Content="\uE768";}
     else if(state==4){player.Pause(false);play.Content="\uE769";}
-    else {player.Stop();player.Play();volumeApplied=false;play.Content="\uE769";}
+    else {player.Stop();player.Play();volumeApplied=false;appliedZoom=-1;play.Content="\uE769";}
    }catch(Exception e){status.Text=e.Message;Core.Log(e.ToString());}
   }
   static string Stamp(long milliseconds){
@@ -193,8 +237,11 @@ namespace GameClips {
    play.Content=state==3||state==1||state==2?"\uE769":"\uE768";
    status.Text=state==1||state==2?"Загрузка…":state==6?"Воспроизведение завершено":"";
    long length=player.Duration;
-   timeline.IsEnabled=length>0&&player.Seekable;
-   if(!scrubbing){updating=true;try{
+   // Once seekability is known, do not disable the slider during transient buffering.
+   if(length>0&&player.Seekable)canSeek=true;
+   if(!scrubbing)timeline.IsEnabled=canSeek;
+   try{player.Sync();if(appliedZoom!=zoom&&player.Zoom(zoom))appliedZoom=zoom;}catch(Exception e){Core.Log(e.ToString());}
+   if(!scrubbing&&DateTime.UtcNow.Ticks>=holdUntil){updating=true;try{
     if(length>0)timeline.Maximum=length;
     timeline.Value=state==6?timeline.Maximum:Math.Min(timeline.Maximum,Math.Max(0,player.Time));
     time.Text=Stamp((long)timeline.Value)+" / "+Stamp(length);
@@ -210,11 +257,12 @@ namespace GameClips {
     track.Content=current==null?"Аудиодорожка  ⌄":current.Name+"  ⌄";
     track.ToolTip=current==null?"Выбор аудиодорожки":current.Name;
    }
-   track.IsEnabled=tracks.Any(x=>x.Id>=0);
+   track.IsEnabled=tracks.Count>0;
   }
   System.Collections.Generic.List<VlcPlayer.Track> AudioList(){
    var list=player.Tracks().Where(t=>t.Id>=0).ToList();
-   for(int i=0;i<list.Count;i++)list[i].Name=mixed&&i==0?"Все дорожки":"Дорожка "+(mixed?i:i+1);
+   for(int i=0;i<list.Count;i++)list[i].Name="Дорожка "+(i+1);
+   if(list.Count>1)list.Insert(0,new VlcPlayer.Track{Id=LivePlayer.AllTracks,Name="Все дорожки"});
    return list;
   }
   void AudioMenu(){

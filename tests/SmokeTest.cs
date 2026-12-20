@@ -46,6 +46,14 @@ class SmokeTest {
    if(list.Columns.Any(x=>x.SortDirection.HasValue))throw new Exception("Sort reset failed");
    var bar=(StackPanel)((Grid)((Grid)w.Content).Children[0]).FindName("WindowButtons");
    if(bar.Children.Count!=4||bar.Children.Cast<Button>().Any(b=>b.Width!=42||b.Height!=36))throw new Exception("Title controls uneven");
+   Ui.SetAppearance(2,"#0078D4");w.UpdateLayout();
+   var light=((SolidColorBrush)w.Background).Color;
+   if(light.R<220||Ui.ThemeMode!=2)throw new Exception("Light appearance not applied");
+   Ui.SetAppearance(1,"#DA62EE");w.UpdateLayout();
+   var dark=((SolidColorBrush)w.Background).Color;
+   if(dark.R>60||Ui.Accent!="#DA62EE")throw new Exception("Dark appearance not applied");
+   Ui.SetAppearance(0,"Windows");
+   Console.WriteLine("Passed: live light/dark palette and accent preference");
    Console.WriteLine("Passed: cell hit area, sorting indicator and equal title controls");
    w.Close();
   };app.Run(w);

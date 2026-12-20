@@ -8,10 +8,79 @@ using System.Windows.Markup;
 using System.Windows.Input;
 using System.Windows.Shell;
 using System.Reflection;
+using Microsoft.Win32;
+using System.Collections.Generic;
 namespace GameClips {
  public class Ui:Window {
   public static Stream Resource(string key){return Assembly.GetExecutingAssembly().GetManifestResourceStream(key);}
   public static Brush Paint(string s){return (Brush)new BrushConverter().ConvertFromString(s);}
+  static readonly string appearance=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ComprClip","appearance.ini");
+  static readonly List<WeakReference> windows=new List<WeakReference>();
+  public static int ThemeMode{get;private set;}
+  public static string Accent{get;private set;}
+  static Ui(){
+   Accent="Windows";
+   try{
+    if(File.Exists(appearance)){
+     var lines=File.ReadAllLines(appearance);int mode;
+     if(lines.Length>=1&&int.TryParse(lines[0],out mode)&&mode>=0&&mode<=2)ThemeMode=mode;
+     if(lines.Length>=2&&ValidAccent(lines[1]))Accent=lines[1];
+    }
+   }catch{}
+   SystemEvents.UserPreferenceChanged+=(s,e)=>RefreshWindows();
+   SystemParameters.StaticPropertyChanged+=(s,e)=>RefreshWindows();
+  }
+  static bool ValidAccent(string value){return value=="Windows"||(value!=null&&System.Text.RegularExpressions.Regex.IsMatch(value,"^#[0-9A-Fa-f]{6}$"));}
+  public static void SetAppearance(int mode,string accent){
+   if(mode<0||mode>2||!ValidAccent(accent))throw new ArgumentException("Неверная палитра");
+   Directory.CreateDirectory(Path.GetDirectoryName(appearance));
+   File.WriteAllLines(appearance,new[]{mode.ToString(),accent});
+   ThemeMode=mode;Accent=accent;RefreshWindows();
+  }
+  static void RefreshWindows(){
+   var ui=Application.Current;
+   if(ui==null)return;
+   if(!ui.Dispatcher.CheckAccess()){ui.Dispatcher.BeginInvoke(new Action(RefreshWindows));return;}
+   for(int i=windows.Count-1;i>=0;i--){
+    var w=windows[i].Target as Ui;
+    if(w==null)windows.RemoveAt(i);else w.ApplyPalette();
+   }
+  }
+  static bool Light(){
+   if(ThemeMode!=0)return ThemeMode==2;
+   try{using(var key=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")){
+    return key!=null&&Convert.ToInt32(key.GetValue("AppsUseLightTheme",0))!=0;
+   }}catch{return false;}
+  }
+  public static Color AccentColor(string value){
+   if(value!="Windows"&&ValidAccent(value))return (Color)ColorConverter.ConvertFromString(value);
+   var color=SystemParameters.WindowGlassColor;
+   try{using(var key=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\DWM")){
+    if(key!=null){var v=key.GetValue("AccentColor");if(v is int){uint abgr=unchecked((uint)(int)v);return Color.FromRgb((byte)abgr,(byte)(abgr>>8),(byte)(abgr>>16));}}
+   }}catch{}
+   return Color.FromRgb(color.R,color.G,color.B);
+  }
+  static Color Blend(Color a,Color b,double f){return Color.FromRgb((byte)(a.R+(b.R-a.R)*f),(byte)(a.G+(b.G-a.G)*f),(byte)(a.B+(b.B-a.B)*f));}
+  static double Lum(Color c){
+   Func<byte,double> linear=x=>{double s=x/255.0;return s<=.04045?s/12.92:Math.Pow((s+.055)/1.055,2.4);};
+   return .2126*linear(c.R)+.7152*linear(c.G)+.0722*linear(c.B);
+  }
+  void ApplyPalette(){
+   bool light=Light();Color accent=AccentColor(Accent);
+   Color bg=light?Color.FromRgb(244,244,248):Color.FromRgb(20,21,28);
+   Color fg=light?Color.FromRgb(23,25,32):Color.FromRgb(245,245,249);
+   Color card=light?Colors.White:Color.FromRgb(34,35,44);
+   Color soft=Blend(card,fg,light?.07:.085);
+   Color strong=accent;
+   double ratio=(Math.Max(Lum(accent),Lum(bg))+.05)/(Math.Min(Lum(accent),Lum(bg))+.05);
+   if(ratio<3){for(double t=.1;t<=1;t+=.1){strong=Blend(accent,fg,t);if((Math.Max(Lum(strong),Lum(bg))+.05)/(Math.Min(Lum(strong),Lum(bg))+.05)>=3)break;}}
+   Action<string,Color> put=(key,c)=>Resources[key]=new SolidColorBrush(c);
+   put("base",bg);put("fg",fg);put("muted",Blend(bg,fg,.66));put("card",card);
+   put("surface",Blend(bg,card,.7));put("button",soft);put("hover",Blend(card,fg,.13));put("line",Blend(card,fg,.15));
+   put("selection",Blend(card,strong,light?.22:.30));put("gold",strong);put("onAccent",Lum(strong)>.179?Colors.Black:Colors.White);
+   put("thumb",light?Colors.White:Color.FromRgb(245,245,248));put("scroll",Blend(card,fg,.4));
+   put("danger",light?Color.FromRgb(165,30,40):Color.FromRgb(255,155,150));
+  }
   [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h,int flags);
   [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetMonitorInfoW(IntPtr m,ref MonitorData data);
   [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
@@ -31,24 +100,37 @@ namespace GameClips {
   public Ui(){
    SourceInitialized+=(s,e)=>((System.Windows.Interop.HwndSource)PresentationSource.FromVisual(this)).AddHook(BoundsHook);
    using(var stream=Resource("Theme")) Resources=(ResourceDictionary)XamlReader.Load(stream);
-   Background=(Brush)Resources["base"];Foreground=Paint("#F4F2ED");FontFamily=new FontFamily("Segoe UI");FontSize=14;
+   ApplyPalette();windows.Add(new WeakReference(this));SetResourceReference(BackgroundProperty,"base");SetResourceReference(ForegroundProperty,"fg");FontFamily=new FontFamily("Segoe UI");FontSize=14;
    Icon=System.Windows.Media.Imaging.BitmapFrame.Create(Resource("Icon"),System.Windows.Media.Imaging.BitmapCreateOptions.None,System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
    WindowStartupLocation=WindowStartupLocation.CenterScreen;WindowStyle=WindowStyle.None;
    WindowChrome.SetWindowChrome(this,new WindowChrome {CaptionHeight=0,ResizeBorderThickness=new Thickness(6),GlassFrameThickness=new Thickness(0),CornerRadius=new CornerRadius(0)});
    Loaded+=(s,e)=>BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(230)));
   }
-  protected static void Follow(Slider slider){
-   Action update=()=>{
-    double f=(Mouse.GetPosition(slider).X-8)/Math.Max(1,slider.ActualWidth-16);
+  protected static void Follow(Slider slider,Action<bool> drag=null){
+   bool held=false;
+   Action<Point> update=pos=>{
+    double f=(pos.X-8)/Math.Max(1,slider.ActualWidth-16);
     double v=slider.Minimum+Math.Max(0,Math.Min(1,f))*(slider.Maximum-slider.Minimum);
     slider.Value=slider.IsSnapToTickEnabled?Math.Round(v):v;
    };
-   slider.PreviewMouseLeftButtonDown+=(s,e)=>{e.Handled=true;slider.Focus();if(slider.CaptureMouse())update();};
-   slider.PreviewMouseMove+=(s,e)=>{if(slider.IsMouseCaptured&&e.LeftButton==MouseButtonState.Pressed)update();};
-   slider.PreviewMouseLeftButtonUp+=(s,e)=>{if(slider.IsMouseCaptured){update();slider.ReleaseMouseCapture();e.Handled=true;}};
+   Action finish=()=>{
+    if(!held)return;held=false;if(drag!=null)drag(false);
+   };
+   slider.AddHandler(Mouse.PreviewMouseDownEvent,new MouseButtonEventHandler((s,e)=>{
+    if(e.ChangedButton!=MouseButton.Left||!slider.IsEnabled)return;
+    e.Handled=true;slider.Focus();
+    if(Mouse.Capture(slider,CaptureMode.Element)){held=true;if(drag!=null)drag(true);update(e.GetPosition(slider));}
+   }),true);
+   slider.AddHandler(Mouse.PreviewMouseMoveEvent,new MouseEventHandler((s,e)=>{
+    if(held&&slider.IsMouseCaptured&&e.LeftButton==MouseButtonState.Pressed){e.Handled=true;update(e.GetPosition(slider));}
+   }),true);
+   slider.AddHandler(Mouse.PreviewMouseUpEvent,new MouseButtonEventHandler((s,e)=>{
+    if(held&&e.ChangedButton==MouseButton.Left){e.Handled=true;update(e.GetPosition(slider));finish();slider.ReleaseMouseCapture();}
+   }),true);
+   slider.LostMouseCapture+=(s,e)=>finish();
   }
   public Button Btn(string label,Action action,bool prime=false){
-   var b=new Button{Content=label};if(prime){b.Background=(Brush)Resources["gold"];b.Foreground=Paint("#171722");}
+   var b=new Button{Content=label};if(prime){b.SetResourceReference(Button.BackgroundProperty,"gold");b.SetResourceReference(Button.ForegroundProperty,"onAccent");}
    b.Click+=(s,e)=>action();return b;
   }
   // WindowChrome lets Windows handle mouse dragging, double-click, snap and Alt+Space.

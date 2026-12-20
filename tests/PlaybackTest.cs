@@ -13,14 +13,11 @@ class PlaybackTest{
  static void Main(string[] args){
   Core.Tools();
   var ct=CancellationToken.None;
-  PreviewWindow.Mix(args[0],"testmix.mkv",2,ct);
-  var mix=Core.Probe("testmix.mkv",ct);
-  Require(mix.Audio.Count==3,"Missing mix");
   PreviewWindow.Cut(args[0],"testcut.mp4",1100,3500,ct);
   Require(Core.Probe("testcut.mp4",ct).Audio.Count==2,"Trim lost tracks");
   Core.Run(Core.FFmpeg,new[]{"-nostdin","-v","error","-xerror","-f","lavfi","-i","testsrc2=size=128x96:rate=30:duration=2","-vf","setpts='if(eq(N,10),PTS-1,PTS)',"+Core.ClockFilter,"-enc_time_base:v","1:90000","-fps_mode","passthrough","-c:v","libx264","testclock.mp4"},ct);
   Require(Core.S(Core.Probe("testclock.mp4",ct,true).Video,"nb_read_frames")=="60","Timestamp repair lost frames");
-  Console.WriteLine("Passed: duplicate timestamps, mix and cut");
+  Console.WriteLine("Passed: duplicate timestamps and cut");
   using(var p=new VlcPlayer(args[0],IntPtr.Zero,true)){
    p.Play();Wait(()=>p.State==3&&p.Duration>0&&p.Tracks().Count(x=>x.Id>=0)==2,"Failed to start playing two-track clip");
    var tracks=p.Tracks().Where(x=>x.Id>=0).ToArray();
@@ -33,6 +30,24 @@ class PlaybackTest{
    p.Pause(false);Wait(()=>p.State==3,"Resume failed");
    Console.WriteLine("Passed: playback, seek, pause/resume, two audio tracks and track change");
   }
+  var before=Core.Hash(args[0],ct);
+  using(var p=new LivePlayer(args[0],IntPtr.Zero,2,true)){
+   p.Play();
+   Wait(()=>{p.Sync();return p.State==3&&p.AudioTrack==LivePlayer.AllTracks&&p.ActiveMixChannels==2;},"Both live audio tracks did not start");
+   p.Seek(6000);
+   Wait(()=>{p.Sync();return p.Time>=5500&&p.ActiveMixChannels==2;},"Live audio did not synchronize after seek");
+   p.Pause(true);
+   Wait(()=>{p.Sync();return p.State==4;},"Live pause failed");
+   p.Pause(false);
+   Wait(()=>{p.Sync();return p.State==3;},"Live resume failed");
+   var tracks=p.Tracks().Where(t=>t.Id>=0).ToArray();
+   Require(p.SetTrack(tracks[1].Id),"Live individual track failed");
+   Wait(()=>p.AudioTrack==tracks[1].Id&&p.ActiveMixChannels==0,"Live individual track not selected");
+   Require(p.SetTrack(LivePlayer.AllTracks),"Cannot return to all tracks");
+   Wait(()=>{p.Sync();return p.ActiveMixChannels==2;},"Could not restore live mix");
+  }
+  Require(Core.Hash(args[0],ct)==before,"The original was modified");
+  Console.WriteLine("Passed: live multi-track playback, seek, pause, track selection, original intact");
   using(var f=new FileStream(args[0],FileMode.Open,FileAccess.ReadWrite,FileShare.None)){}
   Console.WriteLine("Passed: player releases clip after closing");
  }

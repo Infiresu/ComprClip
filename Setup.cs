@@ -9,7 +9,7 @@ using System.Windows.Controls;
 using System.Threading.Tasks;
 using System.Threading;
 using Microsoft.Win32;
-[assembly:AssemblyVersion("0.6.0.0")]
+[assembly:AssemblyVersion("0.6.1.0")]
 class Setup:Ui {
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","ComprClip");
  static string app=Path.Combine(root,"app");
@@ -25,7 +25,7 @@ class Setup:Ui {
  }
  bool running;
  Setup(string[] args){
-  Width=535;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;Title="ComprClip 0.6.0";
+  Width=535;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;Title="ComprClip 0.6.1";
   var panel=new StackPanel{Margin=new Thickness(34,16,34,34)};Content=panel;
   var head=new DockPanel{Background=Paint("Transparent"),Height=76};panel.Children.Add(head);
   var close=Btn("✕",Close);close.VerticalAlignment=VerticalAlignment.Top;close.Margin=new Thickness(0);
@@ -33,19 +33,19 @@ class Setup:Ui {
   Caption(92,close);
   head.Children.Add(new Image{Source=Icon,Width=72,Height=72});
   head.Children.Add(new TextBlock{Text="ComprClip",FontSize=32,FontWeight=FontWeights.SemiBold,Margin=new Thickness(16,0,0,0),VerticalAlignment=VerticalAlignment.Center});
-  var message=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,22,0,18),Foreground=Paint("#DADBE9"),LineHeight=23};panel.Children.Add(message);
+  var message=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,22,0,18),LineHeight=23};panel.Children.Add(message);
 #if REMOVE
   string label="Удалить";
   message.Text="Удалить ComprClip? Клипы, очередь, настройки и системные кодеки сохранятся.";
 #else
   string label="Установить";
-  message.Text="Версия 0.6.0    /    Windows x64    /    NVIDIA NVENC\n\nFFmpeg и видеоплеер входят в комплект. Ярлык появится в меню «Пуск».\n"+app;
-  var launch=new CheckBox{Content="Запустить после установки",IsChecked=true,Foreground=Paint("White"),Margin=new Thickness(0,0,0,13)};
-  var store=new CheckBox{Content="Открыть HEVC в Microsoft Store для системного плеера",Foreground=Paint("White")};
-  panel.Children.Add(launch);panel.Children.Add(store);
+  message.Text="Версия 0.6.1    /    Windows x64    /    NVIDIA NVENC\n\nFFmpeg и видеоплеер входят в комплект. Ярлык появится в меню «Пуск».\n"+app;
+  var launch=new CheckBox{Content="Запустить после установки",IsChecked=true,Margin=new Thickness(0,0,0,13)};
+  var store=new CheckBox{Content="Открыть HEVC в Microsoft Store для системного плеера"};
+  launch.SetResourceReference(CheckBox.ForegroundProperty,"fg");store.SetResourceReference(CheckBox.ForegroundProperty,"fg");panel.Children.Add(launch);panel.Children.Add(store);
 #endif
-  var track=new Border{Background=Paint("#22FFFFFF"),CornerRadius=new CornerRadius(3),Height=5,Margin=new Thickness(0,22,0,22)};
-  var pulse=new Border{Width=0,HorizontalAlignment=HorizontalAlignment.Left,Background=Paint("#FFDA62"),CornerRadius=new CornerRadius(3)};track.Child=pulse;panel.Children.Add(track);
+  var track=new Border{CornerRadius=new CornerRadius(3),Height=5,Margin=new Thickness(0,22,0,22)};
+  var pulse=new Border{Width=0,HorizontalAlignment=HorizontalAlignment.Left,CornerRadius=new CornerRadius(3)};track.SetResourceReference(Border.BackgroundProperty,"line");pulse.SetResourceReference(Border.BackgroundProperty,"gold");track.Child=pulse;panel.Children.Add(track);
   var actions=new StackPanel{Orientation=Orientation.Horizontal};panel.Children.Add(actions);
   var go=Btn(label,()=>{},true);var back=Btn("Отмена",Close);actions.Children.Add(go);actions.Children.Add(back);
   Closing+=(s,e)=>e.Cancel=running;
@@ -96,7 +96,7 @@ class Setup:Ui {
     using(var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))InstallFiles.Replace(app,data,status);
     string exe=Path.Combine(app,"ComprClip.exe");
     using(var reg=Registry.CurrentUser.CreateSubKey(key)){
-     reg.SetValue("DisplayName","ComprClip");reg.SetValue("DisplayVersion","0.6.0");
+     reg.SetValue("DisplayName","ComprClip");reg.SetValue("DisplayVersion","0.6.1");
      reg.SetValue("DisplayIcon",exe);reg.SetValue("InstallLocation",app);
      reg.SetValue("UninstallString","\""+Path.Combine(app,"Uninstall.exe")+"\"");
     }
