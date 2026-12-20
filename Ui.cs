@@ -133,6 +133,38 @@ namespace GameClips {
    var b=new Button{Content=label};if(prime){b.SetResourceReference(Button.BackgroundProperty,"gold");b.SetResourceReference(Button.ForegroundProperty,"onAccent");}
    b.Click+=(s,e)=>action();return b;
   }
+  protected static void DropLabel(Button button,string text){
+   var line=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+   line.Children.Add(new TextBlock{Text=text,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis});
+   line.Children.Add(new TextBlock{Text="\uE70D",FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=14,FontWeight=FontWeights.Normal,Margin=new Thickness(9,0,0,0),VerticalAlignment=VerticalAlignment.Center});
+   button.Content=line;
+  }
+  // Popup dismissal is triggered on mouse-down. Consume that same anchor
+  // press so its later Button.Click cannot immediately open the popup again.
+  protected static void BindDropDown(Button button,Func<ContextMenu> factory){
+   ContextMenu open=null;
+   DateTime dismissed=DateTime.MinValue;
+   bool skip=false;
+   Func<bool> over=()=>{
+    try{var p=System.Windows.Forms.Cursor.Position;var v=button.PointFromScreen(new Point(p.X,p.Y));
+     return v.X>=0&&v.Y>=0&&v.X<=button.ActualWidth&&v.Y<=button.ActualHeight;
+    }catch{return false;}
+   };
+   button.PreviewMouseLeftButtonDown+=(s,e)=>{
+    skip=false;
+    if(open!=null&&open.IsOpen){skip=true;open.IsOpen=false;e.Handled=true;}
+    else if((DateTime.UtcNow-dismissed).TotalMilliseconds<180){skip=true;e.Handled=true;}
+   };
+   button.Click+=(s,e)=>{
+    if(skip){skip=false;return;}
+    if(open!=null&&open.IsOpen){open.IsOpen=false;return;}
+    if((DateTime.UtcNow-dismissed).TotalMilliseconds<220&&over())return;
+    var menu=factory();if(menu==null)return;
+    open=menu;menu.PlacementTarget=button;menu.StaysOpen=false;
+    RoutedEventHandler onClosed=null;onClosed=(a,b)=>{menu.Closed-=onClosed;if(Mouse.LeftButton==MouseButtonState.Pressed&&over())dismissed=DateTime.UtcNow;if(open==menu)open=null;};menu.Closed+=onClosed;
+    menu.IsOpen=true;
+   };
+  }
   // WindowChrome lets Windows handle mouse dragging, double-click, snap and Alt+Space.
   public void Caption(double height,params UIElement[] controls){
    var chrome=WindowChrome.GetWindowChrome(this);

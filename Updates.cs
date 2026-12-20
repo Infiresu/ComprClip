@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
-[assembly:System.Reflection.AssemblyVersion("0.6.1.0")]
+[assembly:System.Reflection.AssemblyVersion("0.6.2.0")]
 namespace GameClips {
  public partial class MainForm {
   const string DefaultRepository = "Infiresu/ComprClip";
@@ -34,10 +34,10 @@ namespace GameClips {
    string accent=Accent;
    var checkRelease=d.Btn("Проверить обновления",()=>{d.Close();CheckRelease(false);},true);checkRelease.Margin=new Thickness(0,0,0,12);panel.Children.Add(checkRelease);
    Action<string,string[],int,Action<int>> select=(label,items,index,set)=>{
-    var b=d.Btn(label+"     "+items[index]+"    ⌄",()=>{});b.Margin=new Thickness(0,4,0,4);
+    var b=d.Btn("",()=>{});DropLabel(b,label+"     "+items[index]);b.Margin=new Thickness(0,4,0,4);
     var menu=Menu();menu.PlacementTarget=b;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
-    for(int i=0;i<items.Length;i++){int n=i;Item(menu,items[n],()=>{set(n);b.Content=label+"     "+items[n]+"    ⌄";});}
-    b.Click+=(s,e)=>menu.IsOpen=true;panel.Children.Add(b);
+    for(int i=0;i<items.Length;i++){int n=i;Item(menu,items[n],()=>{set(n);DropLabel(b,label+"     "+items[n]);});}
+    BindDropDown(b,()=>menu);panel.Children.Add(b);
    };
    select("Тема",new[]{"Как в Windows","Тёмная","Светлая"},theme,x=>theme=x);
    var colorRow=new DockPanel{Margin=new Thickness(0,4,0,10)};
@@ -99,7 +99,7 @@ namespace GameClips {
     feedback.Text="Проверяю GitHub Releases…";
     ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
     using(var web=new WebClient()){
-     web.Headers["User-Agent"]="ComprClip/0.6.1";
+     web.Headers["User-Agent"]="ComprClip/0.6.2";
      var json=await web.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/"+source+"/releases/latest"));
      if(!IsVisible)return;
      var release=Core.Dict(new JavaScriptSerializer().DeserializeObject(json));
@@ -115,7 +115,7 @@ namespace GameClips {
      if(busy||playingPreview||MessageBox.Show(this,"Скачать и установить ComprClip "+v+" из "+source+"? Программа перезапустится.","Обновление",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
      file=Path.Combine(Path.GetTempPath(),"ComprClip-"+Guid.NewGuid().ToString("N")+".exe");
      web.DownloadProgressChanged+=(s,e)=>{if(IsVisible)feedback.Text="Загрузка "+e.ProgressPercentage+"%";};
-     web.Headers["User-Agent"]="ComprClip/0.6.1";
+     web.Headers["User-Agent"]="ComprClip/0.6.2";
      await web.DownloadFileTaskAsync(new Uri("https://github.com/"+source+"/releases/download/"+Uri.EscapeDataString(tag)+"/ComprClip-Setup.exe"),file);
      string hash=await Task.Run(()=>Core.Hash(file,CancellationToken.None));
      if(!IsVisible)return;

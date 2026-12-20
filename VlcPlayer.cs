@@ -30,6 +30,7 @@ namespace GameClips {
   [DllImport(Dll,CallingConvention=Call)] static extern long libvlc_media_player_get_length(IntPtr player);
   [DllImport(Dll,CallingConvention=Call)] static extern long libvlc_media_player_get_time(IntPtr player);
   [DllImport(Dll,CallingConvention=Call)] static extern void libvlc_media_player_set_time(IntPtr player,long time);
+  [DllImport(Dll,CallingConvention=Call)] static extern int libvlc_media_player_set_rate(IntPtr player,float rate);
   [DllImport(Dll,CallingConvention=Call)] static extern int libvlc_media_player_is_seekable(IntPtr player);
   [DllImport(Dll,CallingConvention=Call)] static extern int libvlc_audio_set_volume(IntPtr player,int volume);
   [DllImport(Dll,CallingConvention=Call)] static extern int libvlc_audio_get_volume(IntPtr player);
@@ -103,6 +104,7 @@ namespace GameClips {
   public void Pause(bool pause){libvlc_media_player_set_pause(player,pause?1:0);}
   public void Stop(){libvlc_media_player_stop(player);sourceWidth=sourceHeight=0;}
   public void Seek(long time){if(Seekable)libvlc_media_player_set_time(player,Math.Max(0,time));}
+  public bool SetRate(double rate){return libvlc_media_player_set_rate(player,(float)rate)==0;}
   public void SetVolume(int volume){volume=Math.Max(0,Math.Min(100,volume));libvlc_audio_set_volume(player,volume);}
   public void Mute(bool mute){libvlc_audio_set_mute(player,mute?1:0);}
   public bool SetTrack(int id){return libvlc_audio_set_track(player,id)==0;}
@@ -118,14 +120,11 @@ namespace GameClips {
    }finally{if(first!=IntPtr.Zero)libvlc_track_description_list_release(first);}
    return list;
   }
-  public bool Zoom(double zoom){
+  public bool Zoom(CropViewport crop){
    if(sourceWidth==0||sourceHeight==0){
     if(libvlc_video_get_size(player,0,out sourceWidth,out sourceHeight)!=0||sourceWidth==0||sourceHeight==0)return false;
    }
-   uint w=sourceWidth,h=sourceHeight;
-   int cw=Math.Max(2,((int)(w/zoom)/2)*2),ch=Math.Max(2,((int)(h/zoom)/2)*2);
-   var str=zoom<=1?"":cw+"x"+ch+"+"+((w-cw)/2)+"+"+((h-ch)/2);
-   var p=Utf8(str);
+   var p=Utf8(crop.Geometry(sourceWidth,sourceHeight));
    try{libvlc_video_set_crop_geometry(player,p);}finally{Marshal.FreeHGlobal(p);}return true;
   }
   public void Dispose(){

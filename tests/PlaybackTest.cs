@@ -11,10 +11,33 @@ class PlaybackTest{
   throw new Exception(message);
  }
  static void Main(string[] args){
+  var crop=new CropViewport();
+  crop.ZoomAt(2.5,.8,.2);
+  Require(Math.Abs(crop.X+.8/crop.Zoom-.8)<.00001&&Math.Abs(crop.Y+.2/crop.Zoom-.2)<.00001,"Cursor anchor moved");
+  crop.Pan(-10,10);
+  Require(crop.X<=.60001&&crop.Y==0&&crop.Geometry(1920,1080)=="768x432+1152+0","Crop pan/clamp invalid");
+  crop.ZoomAt(100,.5,.5);Require(crop.Zoom==2.5,"Zoom limit not enforced");
+  crop.ZoomAt(1,.5,.5);Require(crop.X==0&&crop.Y==0&&crop.Geometry(1920,1080)=="","Zoom reset invalid");
+  Console.WriteLine("Passed: cursor anchored zoom, 250% limit, pan and reset");
   Core.Tools();
   var ct=CancellationToken.None;
   PreviewWindow.Cut(args[0],"testcut.mp4",1100,3500,ct);
   Require(Core.Probe("testcut.mp4",ct).Audio.Count==2,"Trim lost tracks");
+  string replaceSource="replace-fixture.mp4",replaceOutput="replace-fragment.mp4";
+  File.Copy(args[0],replaceSource);
+  File.Copy("testcut.mp4",replaceOutput);
+  var hash=Core.Hash(replaceSource,ct);
+  bool rejected=false;try{PreviewWindow.ReplaceTrim(replaceSource,replaceOutput,replaceSource,"wrong",ct);}catch(IOException){rejected=true;}
+  Require(rejected&&Core.Hash(replaceSource,ct)==hash&&File.Exists(replaceOutput),"Changed source was overwritten");
+  var backup=PreviewWindow.ReplaceTrim(replaceSource,replaceOutput,replaceSource,hash,ct);
+  Require(Core.Hash(backup,ct)==hash&&Math.Abs(Core.Probe(replaceSource,ct).Duration-2.4)<.3&&Core.Probe(replaceSource,ct).Audio.Count==2,"Trim replacement not verified");
+  File.Delete(backup);File.Delete(replaceSource);
+  File.Copy(args[0],"replace-fixture.mkv");File.Copy("testcut.mp4",replaceOutput);
+  File.Copy(args[0],replaceSource);
+  rejected=false;try{PreviewWindow.ReplaceTrim("replace-fixture.mkv",replaceOutput,replaceSource,hash,ct);}catch(IOException){rejected=true;}
+  Require(rejected&&File.Exists("replace-fixture.mkv")&&Core.Hash(replaceSource,ct)==hash,"Existing target was overwritten");
+  File.Delete("replace-fixture.mkv");File.Delete(replaceSource);File.Delete(replaceOutput);
+  Console.WriteLine("Passed: validated atomic trim replacement, original backup, changed and existing target protection");
   Core.Run(Core.FFmpeg,new[]{"-nostdin","-v","error","-xerror","-f","lavfi","-i","testsrc2=size=128x96:rate=30:duration=2","-vf","setpts='if(eq(N,10),PTS-1,PTS)',"+Core.ClockFilter,"-enc_time_base:v","1:90000","-fps_mode","passthrough","-c:v","libx264","testclock.mp4"},ct);
   Require(Core.S(Core.Probe("testclock.mp4",ct,true).Video,"nb_read_frames")=="60","Timestamp repair lost frames");
   Console.WriteLine("Passed: duplicate timestamps and cut");
@@ -45,6 +68,10 @@ class PlaybackTest{
    Wait(()=>p.AudioTrack==tracks[1].Id&&p.ActiveMixChannels==0,"Live individual track not selected");
    Require(p.SetTrack(LivePlayer.AllTracks),"Cannot return to all tracks");
    try{Wait(()=>{p.Sync();return p.ActiveMixChannels==2;},"Could not restore live mix");}catch{Console.WriteLine(p.Diagnostic);throw;}
+   var until=DateTime.UtcNow.AddSeconds(4);
+   while(DateTime.UtcNow<until){p.Sync();Thread.Sleep(100);}
+   Require(p.ActiveMixChannels==2&&p.DriftResyncs==0,"Live mix became unstable: "+p.Diagnostic);
+
   }
   Require(Core.Hash(args[0],ct)==before,"The original was modified");
   Console.WriteLine("Passed: live multi-track playback, seek, pause, track selection, original intact");

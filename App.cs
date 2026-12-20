@@ -53,7 +53,7 @@ namespace GameClips {
   void Error(string s){MessageBox.Show(this,s,"ComprClip",MessageBoxButton.OK,MessageBoxImage.Warning);}
   void Save(){Core.Save(q);}
   public MainForm(){
-   Title="ComprClip 0.6.1";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
+   Title="ComprClip 0.6.2";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
    using(var stream=Resource("Main"))root=(Grid)XamlReader.Load(stream);var shell=new Grid();shell.Children.Add(root);Content=shell;
    Get<Image>("Logo").Source=Icon;
    var w=Get<StackPanel>("WindowButtons").Children;
@@ -238,8 +238,16 @@ namespace GameClips {
     if(show)Process.Start("explorer.exe","/select,"+Core.Quote(p));
     else{
      if(replacing==j)return;watching=j;playingPreview=true;
-     try{new PreviewWindow(p){Owner=this}.ShowDialog();}
-     finally{watching=null;playingPreview=false;}
+     bool trimmed=false;
+     try{
+      new PreviewWindow(p,()=>!busy&&SafeDelete(j)&&q.Jobs.Contains(j),(dst,duration,bytes)=>{
+       if(preview!=null)preview.Cancel();
+       // Any pre-trim compression result is no longer valid for this source.
+       // Retain that file on disk and give the new job a unique output name.
+       j.Id=Guid.NewGuid().ToString("N");j.Source=dst;j.Output=null;j.SourceHash=null;j.OutputHash=null;j.Before=bytes;j.After=0;j.Backup=null;j.Target=null;j.Duration=duration;j.State="Ожидает";j.Note="Клип обрезан";pictures.Remove(j);trimmed=true;
+       Save();
+      }){Owner=this}.ShowDialog();
+     }finally{watching=null;playingPreview=false;if(trimmed){Render();Previews();}}
     }
    }catch(Exception e){Error(e.Message);}
   }

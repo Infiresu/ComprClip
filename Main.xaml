@@ -3,7 +3,7 @@
  <DockPanel Margin="18,6,6,0" Height="42" Background="Transparent">
   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Name="WindowButtons"/>
   <StackPanel Name="TitleBar" Orientation="Horizontal" Background="Transparent">
-   <Image Width="26" Height="26" Name="Logo"/><TextBlock Margin="10,0" VerticalAlignment="Center" FontWeight="SemiBold">ComprClip <Run Foreground="{DynamicResource muted}">  0.6.1</Run></TextBlock>
+   <Image Width="26" Height="26" Name="Logo"/><TextBlock Margin="10,0" VerticalAlignment="Center" FontWeight="SemiBold">ComprClip <Run Foreground="{DynamicResource muted}">  0.6.2</Run></TextBlock>
   </StackPanel>
  </DockPanel>
  <DockPanel Grid.Row="1" Margin="26,16,19,15">
@@ -20,7 +20,7 @@
  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="DataGridColumnHeader">
  <Grid Background="{TemplateBinding Background}">
  <DockPanel Margin="{TemplateBinding Padding}" VerticalAlignment="Center">
- <TextBlock Name="SortArrow" Text="▲" DockPanel.Dock="Right" FontSize="10" VerticalAlignment="Center" Margin="4,0,0,0" Visibility="Collapsed"/>
+ <TextBlock Name="SortArrow" Text="▲" DockPanel.Dock="Right" FontSize="14" VerticalAlignment="Center" Margin="5,0,0,0" Visibility="Collapsed"/>
  <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
  </DockPanel>
  <Thumb Name="PART_LeftHeaderGripper" Width="6" HorizontalAlignment="Left" Cursor="SizeWE"><Thumb.Template><ControlTemplate><Border Background="Transparent"/></ControlTemplate></Thumb.Template></Thumb>
@@ -47,7 +47,7 @@
  <DataGridTemplateColumn Header="Папка / клип" Width="2.6*" MinWidth="285" SortMemberPath="Name" CanUserSort="True">
  <DataGridTemplateColumn.CellTemplate><DataTemplate>
  <DockPanel Margin="{Binding Indent}" ToolTip="{Binding FileName}">
- <TextBlock Text="{Binding Arrow}" Tag="fold" Cursor="Hand" Background="Transparent" Width="22" VerticalAlignment="Stretch" TextAlignment="Center" Padding="0,14,0,0" FontSize="18" Foreground="{DynamicResource gold}"/>
+ <Border Tag="fold" Cursor="Hand" Background="Transparent" Width="29" VerticalAlignment="Stretch"><TextBlock Text="{Binding Arrow}" IsHitTestVisible="False" FontFamily="Segoe MDL2 Assets" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource gold}"/></Border>
  <Grid Width="66" Height="38" Margin="0,0,12,0"><Border CornerRadius="7" Background="{DynamicResource button}"/><TextBlock FontFamily="Segoe MDL2 Assets" FontSize="20" Text="{Binding Symbol}" Foreground="{DynamicResource gold}" VerticalAlignment="Center" HorizontalAlignment="Center"/><Image Source="{Binding Thumb}" Stretch="Uniform"/></Grid>
  <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
  </DockPanel>

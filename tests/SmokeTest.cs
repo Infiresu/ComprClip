@@ -20,6 +20,12 @@ class SmokeTest {
   q.Jobs.Add(new Job{Id="test",Source=Path.Combine(Core.Data,"clip.mp4"),State="Ожидает",Before=10,Codec="HEVC",CQ=22});Core.Save(q);
   var app=new Application();var w=new MainForm();
   w.ContentRendered+=(s,e)=>{
+   var range=new TrimTimeline();range.Reset(10000,5000);range.SetBoundary(true,2500);range.SetBoundary(false,7500);
+   if(range.Start!=2500||range.End!=7500||range.Position!=5000)throw new Exception("Unified trim selection failed");
+   range.SetBoundary(true,9000);if(range.Start!=7400||range.End!=7500)throw new Exception("Trim handles crossed");
+   range.SetBoundary(false,0);if(range.End!=7500)throw new Exception("Trim handles crossed");
+   range.SetPosition(20000);if(range.Position!=10000)throw new Exception("Trim playhead not bounded");
+   Console.WriteLine("Passed: unified trim boundaries and playhead");
    CaptionTest.Verify(w);
    var list=(DataGrid)((Grid)((Grid)w.Content).Children[0]).FindName("List");
    if(list.Columns.Count!=8||list.Items.Count!=2)throw new Exception("Tree failed");

@@ -16,7 +16,7 @@ namespace GameClips {
   public static string Current(Job j){return j.State=="Заменён"?j.Output:j.Source;}
   public string Name{get{return Root?Dir:Path.GetFileName(FileName);}}
   public string Indent{get{return (18*Level)+",0,0,0";}}
-  public string Arrow{get{return Folder?(Closed?"›":"⌄"):"";}}
+  public string Arrow{get{return Folder?(Closed?"\uE76C":"\uE70D"):"";}}
   public string Symbol{get{return Folder?"\uE8B7":"\uE768";}}
   public object Thumb{get;set;}
   public double Seconds{get{return Folder?Jobs.Sum(x=>x.Duration):J.Duration;}}

@@ -12,10 +12,11 @@ namespace GameClips {
   readonly bool dummy;
   readonly int count;
   readonly List<Channel> channels=new List<Channel>();
-  sealed class Channel { public VlcPlayer Player;public int Index;public bool Ready;public long LastSync; }
+  sealed class Channel { public VlcPlayer Player;public int Index;public bool Ready;public long LastSync,DriftSince,LastRate;public double Drift,Rate=1; }
   bool all,muted,paused;
   int volume=80,chosen=-1;
-  long lastSeek;
+  long lastSeek,bufferedAt;
+  public int DriftResyncs{get;private set;}
   public LivePlayer(string path,IntPtr hwnd,int count,bool dummy=false){
    this.path=path;this.count=count;this.dummy=dummy;all=count>1;
    main=new VlcPlayer(path,hwnd,dummy,false,count>0?0:-1);
@@ -28,7 +29,7 @@ namespace GameClips {
   public int ActiveMixChannels{get{return (all?1:0)+channels.Count(x=>x.Ready);}}
   public string Diagnostic {get{return "main="+main.State+"/"+main.Time+"/"+main.AudioTrack+" tracks="+main.Tracks().Count+"; "+String.Join("; ",channels.Select(c=>"audio"+c.Index+"="+c.Player.State+"/"+c.Player.Time+"/"+c.Player.AudioTrack+" tracks="+c.Player.Tracks().Count+" ready="+c.Ready));}}
   public List<VlcPlayer.Track> Tracks(){return main.Tracks();}
-  public bool Zoom(double zoom){return main.Zoom(zoom);}
+  public bool Zoom(CropViewport crop){return main.Zoom(crop);}
   static long Now{get{return DateTime.UtcNow.Ticks/TimeSpan.TicksPerMillisecond;}}
   void AddChannels(){
    if(!all||channels.Count>0)return;
@@ -49,12 +50,12 @@ namespace GameClips {
   public void Stop(){main.Stop();ClearChannels();if(all)chosen=-1;}
   public void Pause(bool pause){
    paused=pause;main.Pause(pause);
-   foreach(var c in channels)if(c.Ready)c.Player.Pause(pause);
+   foreach(var c in channels)if(c.Ready){c.Player.Pause(pause);if(pause){SetRate(c,1);c.Drift=0;c.DriftSince=0;}}
   }
   public void Seek(long position){
    main.Seek(position);lastSeek=Now;
    foreach(var c in channels){
-    c.Player.Mute(true);c.Ready=false;
+    c.Player.Mute(true);c.Ready=false;SetRate(c,1);c.Drift=0;c.DriftSince=0;
     if(c.Player.Seekable)c.Player.Seek(position);
     c.LastSync=lastSeek;
    }
@@ -75,13 +76,36 @@ namespace GameClips {
    main.SetVolume(level);main.Mute(muted||volume==0);
    foreach(var c in channels){c.Player.SetVolume(level);c.Player.Mute(muted||volume==0||!c.Ready);}
   }
+  static void SetRate(Channel c,double rate){
+   if(Math.Abs(c.Rate-rate)<.009)return;
+   if(c.Player.SetRate(rate)){c.Rate=rate;c.LastRate=Now;}
+  }
+  // Native timestamps update in coarse steps; never hard-seek on a single sample.
+  // Normal drift is recovered gradually via the secondary audio playback clock.
+  void Adjust(Channel c,long time,long now){
+   var p=c.Player;if(p.Time<0||now-lastSeek<1000||now-c.LastSync<900)return;
+   double error=p.Time-time;
+   c.Drift=c.Drift*.82+error*.18;
+   if(Math.Abs(c.Drift)>1450){
+    if(c.DriftSince==0)c.DriftSince=now;
+    if(now-c.DriftSince>1800&&p.Seekable){
+     p.Mute(true);SetRate(c,1);p.Seek(time);c.Ready=false;c.LastSync=now;c.Drift=0;c.DriftSince=0;DriftResyncs++;
+    }
+   }else c.DriftSince=0;
+   if(c.Ready&&now-c.LastRate>800){
+    double rate=Math.Abs(c.Drift)<90?1:Math.Max(.965,Math.Min(1.035,1-c.Drift/8500.0));
+    SetRate(c,rate);
+   }
+  }
   public void Sync(){
    int state=main.State;
    if(state==5||state==6||state==7){if(channels.Count>0)ClearChannels();return;}
    if(state!=3&&state!=4){
-    foreach(var c in channels){c.Player.Mute(true);c.Ready=false;}
+    if(bufferedAt==0)bufferedAt=Now;
+    if(Now-bufferedAt>600)foreach(var c in channels)if(c.Ready&&c.Player.State==3)c.Player.Pause(true);
     return;
    }
+   bufferedAt=0;
    if(all&&chosen<0){
     var t=main.Tracks().FirstOrDefault(x=>x.Id>=0);
     if(t!=null&&main.SetTrack(t.Id)){chosen=t.Id;ApplyVolume();}
@@ -96,7 +120,7 @@ namespace GameClips {
      // An ended input is not ready: restart with default stream selection once,
      // then switch by the actual VLC track ID after opening.
      p.Dispose();p=new VlcPlayer(path,IntPtr.Zero,dummy,true,-1,main);c.Player=p;
-     p.Play();p.Mute(true);c.Ready=false;c.LastSync=now;
+     p.Play();p.Mute(true);c.Ready=false;c.LastSync=now;c.Rate=1;c.Drift=0;c.DriftSince=0;
     }
     if(p.State!=3&&p.State!=4)continue;
     var tracks=p.Tracks().Where(t=>t.Id>=0).ToArray();
@@ -108,13 +132,11 @@ namespace GameClips {
     if(!c.Ready){
      if(now-c.LastSync<350)continue;
      if(Math.Abs(p.Time-time)>350&&p.Seekable){p.Seek(time+100);c.LastSync=now;continue;}
-     c.Ready=true;p.Pause(paused||state==4);ApplyVolume();
+     c.Ready=true;p.Pause(paused||state==4);c.Drift=0;c.DriftSince=0;ApplyVolume();
     }else{
      if((paused||state==4)&&p.State==3)p.Pause(true);
      else if(!paused&&state==3&&p.State==4)p.Pause(false);
-     if(now-lastSeek>700&&now-c.LastSync>1500&&Math.Abs(p.Time-time)>350&&p.Seekable){
-      p.Mute(true);p.Seek(time);c.Ready=false;c.LastSync=now;
-     }
+     if(!paused&&state==3&&p.State==3)Adjust(c,time,now);
     }
    }
   }
