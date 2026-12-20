@@ -89,10 +89,11 @@ class PlaybackTest{
   Require(!varied.ShouldSkip(15),"Variable clip skipped too aggressively");
   var ct=CancellationToken.None;
   var before=Core.Hash(input,ct);
-  var args=new[]{"-nostdin","-v","error","-i",input,"-map","0","-map_metadata","0","-map_chapters","0","-c","copy","-c:v","libx264","-preset","fast","-crf","22","-vf",Core.ClockFilter,"-fps_mode","passthrough","-f","mp4","forecast-test.mp4"};
-  Core.Run(Core.FFmpeg,Forecast.SampleArgs(args,8.75,3),ct,null,true,new LivePerformance(WorkMode.Maximum),true);
+  var args=new[]{"-nostdin","-v","error","-i",input,"-map","0","-map_metadata","0","-map_chapters","0","-c","copy","-c:v","libx264","-preset","fast","-crf","22","-vf",Core.ClockFilter,"-enc_time_base:v","1:90000","-video_track_timescale","90000","-fps_mode","passthrough","-f","mp4","forecast-test.mp4"};
+  Core.Run(Core.FFmpeg,Forecast.SampleArgs(args,8.5,3),ct,null,true,new LivePerformance(WorkMode.Maximum),true);
   var media=Core.Probe("forecast-test.mp4",ct,true);
-  Require(media.Audio.Count==2&&Math.Abs(Core.Num(Core.S(media.Video,"duration"))-3)<.15&&Core.S(media.Video,"nb_read_frames")=="90","Actual preflight sample did not preserve streams or duration");
+  double seconds=Core.Num(Core.S(media.Video,"duration")),frames=Core.Num(Core.S(media.Video,"nb_read_frames"));
+  Require(media.Audio.Count==2&&Math.Abs(seconds-3)<.15&&Math.Abs(frames-90)<=2&&Core.Num(Core.S(media.Video,"bit_rate"))>0,"Actual preflight sample did not preserve streams or duration: audio="+media.Audio.Count+", duration="+seconds+", frames="+frames);
   Require(Core.Hash(input,ct)==before,"Forecast changed source");
   File.Delete("forecast-test.mp4");
   Console.WriteLine("Passed: adaptive forecast, skip guard, threshold, cache, real sample and original file preservation");

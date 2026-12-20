@@ -65,11 +65,19 @@ namespace GameClips {
      var output=Core.Probe(path,c,false,live);
      double duration=Core.Num(Core.S(output.Video,"duration"));
      double frames=Core.Num(Core.S(output.Video,"nb_frames"));
-     if(duration<SampleSeconds*.8||duration>SampleSeconds*1.2||frames<media.Rate*SampleSeconds*.7)throw new IOException("Неполный пробный фрагмент");
-     // Subtract a modest container allowance to avoid overestimating small
-     // segments. The optimistic bound adds more margin before an early skip.
-     double bytes=Math.Max(1,new FileInfo(path).Length-4096);
-     double ratio=bytes/duration*media.Duration/j.Before;
+     if(duration<SampleSeconds*.8||duration>SampleSeconds*1.2||frames<media.Rate*SampleSeconds*.7||output.Audio.Count!=media.Audio.Count)throw new IOException("Неполный пробный фрагмент");
+     // Estimate from video packet bitrate, not the short MP4's total file
+     // size: copied audio can contain seek preroll and headers. Audio is
+     // copied in the real job; use its source bitrate and duration when
+     // known. Missing rates conservatively underestimate the final size.
+     double videoRate=Core.Num(Core.S(output.Video,"bit_rate"));
+     if(videoRate<=0)throw new IOException("Не удалось определить битрейт пробного видео");
+     double audioBytes=0;
+     foreach(var audio in media.Audio){
+      double rate=Core.Num(Core.S(audio,"bit_rate")),length=Core.Num(Core.S(audio,"duration"));
+      if(rate>0)audioBytes+=rate*(length>0?length:media.Duration)/8;
+     }
+     double ratio=(videoRate/8*media.Duration+audioBytes)/j.Before;
      if(ratio<=0||Double.IsNaN(ratio)||Double.IsInfinity(ratio))throw new IOException("Некорректный прогноз");
      if(Key(j,fast)!=key)throw new IOException("Исходник изменился во время анализа");
      return ratio;

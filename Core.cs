@@ -440,8 +440,8 @@ namespace GameClips {
     File.SetCreationTimeUtc(target,new DateTime(j.Created,DateTimeKind.Utc));
     File.SetLastWriteTimeUtc(target,new DateTime(j.Modified,DateTimeKind.Utc));
     using(var protect=new FileStream(target,FileMode.Open,FileAccess.Read,FileShare.Read)){
-     if(Hash(target,CancellationToken.None)!=j.OutputHash)throw new IOException("Результат изменился, резервная копия сохранена");
-     if(Hash(backup,CancellationToken.None)!=j.SourceHash)throw new IOException("Исходник изменился, резервная копия сохранена");
+     if(Hash(target,CancellationToken.None,live)!=j.OutputHash)throw new IOException("Результат изменился, резервная копия сохранена");
+     if(Hash(backup,CancellationToken.None,live)!=j.SourceHash)throw new IOException("Исходник изменился, резервная копия сохранена");
      File.Delete(backup);
     }
     j.Backup=null;j.State="Заменён";j.Note="Оригинал удалён после подтверждения";persist();
