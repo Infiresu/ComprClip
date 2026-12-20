@@ -5,11 +5,13 @@ using System.Linq;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
-[assembly:System.Reflection.AssemblyVersion("0.6.3.0")]
+[assembly:System.Reflection.AssemblyVersion("0.6.4.0")]
 namespace GameClips {
  public partial class MainForm {
   const string DefaultRepository = "Infiresu/ComprClip";
@@ -32,29 +34,58 @@ namespace GameClips {
    StackPanel panel;var d=Dialog("Настройки",out panel);
    int c=codec,p=preset,theme=ThemeMode;
    string accent=Accent;
+   var appearanceTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(220)};
+   bool appearanceDirty=false;
+   Action persistAppearance=()=>{
+    appearanceTimer.Stop();if(!appearanceDirty)return;
+    try{SetAppearance(theme,accent);appearanceDirty=false;}catch(Exception ex){Core.Log(ex.ToString());}
+   };
+   appearanceTimer.Tick+=(s,e)=>persistAppearance();
+   Action applyAppearance=()=>{PreviewAppearance(theme,accent);appearanceDirty=true;appearanceTimer.Stop();appearanceTimer.Start();};
    var checkRelease=d.Btn("Проверить обновления",()=>{d.Close();CheckRelease(false);},true);checkRelease.Margin=new Thickness(0,0,0,12);panel.Children.Add(checkRelease);
    Action<string,string[],int,Action<int>> select=(label,items,index,set)=>{
-    var b=d.Btn("",()=>{});DropLabel(b,label+"     "+items[index]);b.Margin=new Thickness(0,4,0,4);
+    var b=d.Btn("",()=>{});Func<int,string> labelText=n=>label+"     "+(label=="Кодек"?items[n].Split(new[]{" - "},StringSplitOptions.None)[0]:items[n]);DropLabel(b,labelText(index));b.Margin=new Thickness(0,4,0,4);
     var menu=Menu();menu.PlacementTarget=b;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
-    for(int i=0;i<items.Length;i++){int n=i;Item(menu,items[n],()=>{set(n);DropLabel(b,label+"     "+items[n]);});}
+    for(int i=0;i<items.Length;i++){int n=i;Item(menu,items[n],()=>{set(n);DropLabel(b,labelText(n));});}
     BindDropDown(b,()=>menu);panel.Children.Add(b);
    };
-   select("Тема",new[]{"Как в Windows","Тёмная","Светлая"},theme,x=>theme=x);
+   select("Тема",new[]{"Как в Windows","Тёмная","Светлая"},theme,x=>{theme=x;applyAppearance();});
    var colorRow=new DockPanel{Margin=new Thickness(0,4,0,10)};
    var defaultColor=d.Btn("Как в Windows",()=>{});defaultColor.Margin=new Thickness(0);DockPanel.SetDock(defaultColor,Dock.Right);colorRow.Children.Add(defaultColor);
    var colorButton=d.Btn("",()=>{});
+   var palette=new Border{CornerRadius=new CornerRadius(14),Padding=new Thickness(18,10,18,14),Margin=new Thickness(0,0,0,10),Visibility=Visibility.Collapsed};
+   palette.SetResourceReference(Border.BackgroundProperty,"surface");
+   var chooser=new StackPanel();palette.Child=chooser;
+   var wheel=new AccentWheel();chooser.Children.Add(wheel);
+   bool syncing=false;
+   var sat=new Slider{Minimum=0,Maximum=100,Margin=new Thickness(0,1,0,8)};
+   var val=new Slider{Minimum=0,Maximum=100,Margin=new Thickness(0,1,0,10)};
+   Follow(sat);Follow(val);
+   chooser.Children.Add(new TextBlock{Text="Насыщенность",FontSize=12});chooser.Children.Add(sat);
+   chooser.Children.Add(new TextBlock{Text="Яркость",FontSize=12});chooser.Children.Add(val);
+   var swatches=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Center};chooser.Children.Add(swatches);
    Action showColor=()=>{
-    var swatch=new Border{Width=19,Height=19,CornerRadius=new CornerRadius(5),Background=new System.Windows.Media.SolidColorBrush(AccentColor(accent)),Margin=new Thickness(0,0,9,0)};
-    var content=new StackPanel{Orientation=Orientation.Horizontal};content.Children.Add(swatch);content.Children.Add(new TextBlock{Text=accent=="Windows"?"Акцент Windows":"Акцент "+accent,VerticalAlignment=VerticalAlignment.Center});colorButton.Content=content;
+    var swatch=new Border{Width=19,Height=19,CornerRadius=new CornerRadius(5),Background=new SolidColorBrush(AccentColor(accent)),Margin=new Thickness(0,0,9,0)};
+    var content=new StackPanel{Orientation=Orientation.Horizontal};content.Children.Add(swatch);
+    content.Children.Add(new TextBlock{Text="Акцентный цвет",VerticalAlignment=VerticalAlignment.Center});
+    content.Children.Add(new TextBlock{Text=accent=="Windows"?"":"   "+accent,VerticalAlignment=VerticalAlignment.Center,Opacity=.65});
+    content.Children.Add(new TextBlock{Text="  \uE70D",FontFamily=new FontFamily("Segoe MDL2 Assets"),VerticalAlignment=VerticalAlignment.Center});colorButton.Content=content;
    };
-   colorButton.Click+=(s,e)=>{
-    using(var picker=new System.Windows.Forms.ColorDialog{FullOpen=true}){
-     var color=AccentColor(accent);picker.Color=System.Drawing.Color.FromArgb(color.R,color.G,color.B);
-     if(picker.ShowDialog()==System.Windows.Forms.DialogResult.OK){accent=String.Format("#{0:X2}{1:X2}{2:X2}",picker.Color.R,picker.Color.G,picker.Color.B);showColor();}
-    }
-   };
-   defaultColor.Click+=(s,e)=>{accent="Windows";showColor();};showColor();colorRow.Children.Add(colorButton);panel.Children.Add(colorRow);
-   select("Кодек",new[]{"HEVC","AV1"},c,x=>c=x);
+   Action sync=()=>{syncing=true;try{sat.Value=wheel.Saturation*100;val.Value=wheel.Value*100;}finally{syncing=false;}};
+   Action selected=()=>{var col=wheel.SelectedColor;accent=String.Format("#{0:X2}{1:X2}{2:X2}",col.R,col.G,col.B);sync();showColor();applyAppearance();};
+   wheel.SetColor(AccentColor(accent));sync();
+   wheel.Changed+=selected;
+   sat.ValueChanged+=(s,e)=>{if(!syncing)wheel.Adjust(sat.Value/100,val.Value/100);};
+   val.ValueChanged+=(s,e)=>{if(!syncing)wheel.Adjust(sat.Value/100,val.Value/100);};
+   foreach(var hex in new[]{"#5E90F3","#5BE3F2","#8CED74","#C96A48","#F04455","#C44072","#982DDA"}){
+    string choice=hex;var swatch=d.Btn("",()=>{wheel.SetColor(AccentColor(choice));selected();});
+    swatch.Width=34;swatch.Height=34;swatch.Padding=new Thickness(0);swatch.Margin=new Thickness(3);
+    swatch.Background=new SolidColorBrush(AccentColor(choice));swatch.ToolTip=choice;swatches.Children.Add(swatch);
+   }
+   colorButton.Click+=(s,e)=>{palette.Visibility=palette.IsVisible?Visibility.Collapsed:Visibility.Visible;};
+   defaultColor.Click+=(s,e)=>{accent="Windows";wheel.SetColor(AccentColor(accent));sync();showColor();applyAppearance();};
+   showColor();colorRow.Children.Add(colorButton);panel.Children.Add(colorRow);panel.Children.Add(palette);
+   select("Кодек",new[]{"HEVC - поддерживается Adobe","AV1 - не поддерживается Adobe (только DaVinci Resolve)"},c,x=>c=x);
    select("Пресет NVENC",new[]{"p1","p2","p3","p4","p5","p6","p7"},p,x=>p=x);
    Func<string,int,int,int,Slider> slide=(label,low,high,val)=>{
     var text=new TextBlock{Text=label+val,Margin=new Thickness(0,10,0,4)};panel.Children.Add(text);
@@ -70,7 +101,7 @@ namespace GameClips {
    line=new WrapPanel();panel.Children.Add(line);
    line.Children.Add(d.Btn("Сохранить",()=>{
     try{
-     SetAppearance(theme,accent);
+     persistAppearance();
      codec=c;preset=p;cq=(int)quality.Value;min=(int)saving.Value;auto=updates.IsChecked==true;Core.Fast=fast.IsChecked==true;
      File.WriteAllLines(prefs,new[]{repo,auto.ToString(),Core.Fast.ToString(),codec.ToString(),cq.ToString(),preset.ToString(),min.ToString()});
      if(apply.IsChecked==true)foreach(var j in Files().Where(j=>Eligible(j)&&j!=activeJob))Apply(j);
@@ -86,7 +117,7 @@ namespace GameClips {
    System.Windows.Input.KeyEventHandler escape=null;
    escape=(s,e)=>{if(e.Key==System.Windows.Input.Key.Escape)d.Close();};
    PreviewKeyDown+=escape;
-   d.Closed+=(s,e)=>{PreviewKeyDown-=escape;root.Effect=null;root.IsEnabled=true;shell.Children.Remove(overlay);};
+   d.Closed+=(s,e)=>{persistAppearance();PreviewKeyDown-=escape;root.Effect=null;root.IsEnabled=true;shell.Children.Remove(overlay);};
    overlay.MouseLeftButtonDown+=(s,e)=>{if(e.OriginalSource==overlay)d.Close();};
   }
   async void CheckRelease(bool silent){
@@ -100,7 +131,7 @@ namespace GameClips {
     if(!busy)feedback.Text="Проверяю GitHub Releases…";
     ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
     using(var web=new WebClient()){
-     web.Headers["User-Agent"]="ComprClip/0.6.3";
+     web.Headers["User-Agent"]="ComprClip/0.6.4";
      var json=await web.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/"+source+"/releases/latest"));
      if(!IsVisible||busy||playingPreview)return;
      var release=Core.Dict(new JavaScriptSerializer().DeserializeObject(json));
@@ -117,7 +148,7 @@ namespace GameClips {
      if(busy||playingPreview)return;downloading=true;Buttons();progress.Set(0,true);
      file=Path.Combine(Path.GetTempPath(),"ComprClip-"+Guid.NewGuid().ToString("N")+".exe");
      web.DownloadProgressChanged+=(s,e)=>{if(IsVisible&&downloading){feedback.Text="Загрузка "+e.ProgressPercentage+"%";progress.Set(e.ProgressPercentage*.95);}};
-     web.Headers["User-Agent"]="ComprClip/0.6.3";
+     web.Headers["User-Agent"]="ComprClip/0.6.4";
      await web.DownloadFileTaskAsync(new Uri("https://github.com/"+source+"/releases/download/"+Uri.EscapeDataString(tag)+"/ComprClip-Setup.exe"),file);
      feedback.Text="Проверка загруженного обновления…";progress.Set(97);
      string hash=await Task.Run(()=>Core.Hash(file,CancellationToken.None));

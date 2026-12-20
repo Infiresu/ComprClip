@@ -29,7 +29,6 @@ namespace GameClips {
   public int ActiveMixChannels{get{return (all?1:0)+channels.Count(x=>x.Ready);}}
   public string Diagnostic {get{return "main="+main.State+"/"+main.Time+"/"+main.AudioTrack+" tracks="+main.Tracks().Count+"; "+String.Join("; ",channels.Select(c=>"audio"+c.Index+"="+c.Player.State+"/"+c.Player.Time+"/"+c.Player.AudioTrack+" tracks="+c.Player.Tracks().Count+" ready="+c.Ready));}}
   public List<VlcPlayer.Track> Tracks(){return main.Tracks();}
-  public bool Zoom(CropViewport crop){return main.Zoom(crop);}
   static long Now{get{return DateTime.UtcNow.Ticks/TimeSpan.TicksPerMillisecond;}}
   void AddChannels(){
    if(!all||channels.Count>0)return;

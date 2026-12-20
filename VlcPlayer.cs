@@ -20,8 +20,6 @@ namespace GameClips {
   [DllImport(Dll,CallingConvention=Call)] static extern void libvlc_media_player_release(IntPtr player);
   [DllImport(Dll,CallingConvention=Call)] static extern void libvlc_media_player_set_hwnd(IntPtr player,IntPtr hwnd);
   [DllImport(Dll,CallingConvention=Call)] static extern void libvlc_video_set_mouse_input(IntPtr player,uint enable);
-  [DllImport(Dll,CallingConvention=Call)] static extern void libvlc_video_set_crop_geometry(IntPtr player,IntPtr geometry);
-  [DllImport(Dll,CallingConvention=Call)] static extern int libvlc_video_get_size(IntPtr player,uint output,out uint width,out uint height);
   [DllImport(Dll,CallingConvention=Call)] static extern void libvlc_video_set_key_input(IntPtr player,uint enable);
   [DllImport(Dll,CallingConvention=Call)] static extern int libvlc_media_player_play(IntPtr player);
   [DllImport(Dll,CallingConvention=Call)] static extern void libvlc_media_player_set_pause(IntPtr player,int pause);
@@ -42,7 +40,6 @@ namespace GameClips {
   [StructLayout(LayoutKind.Sequential)] struct TrackDescription {public int Id;public IntPtr Name,Next;}
   public sealed class Track {public int Id;public string Name;public override string ToString(){return Name;}}
   IntPtr instance,player;
-  uint sourceWidth,sourceHeight;
   static readonly object gate=new object();
   static bool loaded;
   static void Load(){
@@ -102,7 +99,7 @@ namespace GameClips {
   public int Volume{get{return libvlc_audio_get_volume(player);}}
   public void Play(){if(libvlc_media_player_play(player)!=0)throw new IOException("Не удалось воспроизвести видео.");}
   public void Pause(bool pause){libvlc_media_player_set_pause(player,pause?1:0);}
-  public void Stop(){libvlc_media_player_stop(player);sourceWidth=sourceHeight=0;}
+  public void Stop(){libvlc_media_player_stop(player);}
   public void Seek(long time){if(Seekable)libvlc_media_player_set_time(player,Math.Max(0,time));}
   public bool SetRate(double rate){return libvlc_media_player_set_rate(player,(float)rate)==0;}
   public void SetVolume(int volume){volume=Math.Max(0,Math.Min(100,volume));libvlc_audio_set_volume(player,volume);}
@@ -119,13 +116,6 @@ namespace GameClips {
     }
    }finally{if(first!=IntPtr.Zero)libvlc_track_description_list_release(first);}
    return list;
-  }
-  public bool Zoom(CropViewport crop){
-   if(sourceWidth==0||sourceHeight==0){
-    if(libvlc_video_get_size(player,0,out sourceWidth,out sourceHeight)!=0||sourceWidth==0||sourceHeight==0)return false;
-   }
-   var p=Utf8(crop.Geometry(sourceWidth,sourceHeight));
-   try{libvlc_video_set_crop_geometry(player,p);}finally{Marshal.FreeHGlobal(p);}return true;
   }
   public void Dispose(){
    if(player!=IntPtr.Zero){libvlc_media_player_stop(player);libvlc_media_player_release(player);player=IntPtr.Zero;}

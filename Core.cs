@@ -19,8 +19,67 @@ namespace GameClips {
   public long Created {get;set;} public long Modified {get;set;}
   public double Duration {get;set;}
  }
+ public class CompressionSample {
+  public string Id{get;set;} public string Codec{get;set;} public string Preset{get;set;}
+  public int CQ{get;set;} public bool Fast{get;set;}
+  public long Before{get;set;} public long After{get;set;}
+  public double Duration{get;set;} public double Seconds{get;set;}
+  public static CompressionSample From(Job j,double seconds,bool fast){
+   return new CompressionSample{Id=j.Id,Codec=j.Codec,Preset=j.Preset,CQ=j.CQ,Fast=fast,Before=j.Before,After=j.After,Duration=j.Duration,Seconds=seconds};
+  }
+ }
  public class QueueData { public List<string> Roots {get;set;} public List<Job> Jobs {get;set;}
-  public QueueData(){Roots=new List<string>();Jobs=new List<Job>();}
+  public List<CompressionSample> History{get;set;}
+  public QueueData(){Roots=new List<string>();Jobs=new List<Job>();History=new List<CompressionSample>();}
+ }
+ public sealed class QueueEstimate {
+  public double Seconds,Bytes;
+  public bool TimeKnown=true,SizeKnown=true;
+  public int Remaining;
+  static bool Pending(Job j){return j.State=="Ожидает"||j.State=="Ошибка"||j.State=="Обработка";}
+  static List<CompressionSample> Comparable(IEnumerable<CompressionSample> history,Job j,bool fast){
+   var same=history.Where(x=>x.Codec==j.Codec).ToList();
+   var exact=same.Where(x=>x.CQ==j.CQ&&x.Preset==j.Preset&&x.Fast==fast).ToList();
+   var quality=same.Where(x=>x.CQ==j.CQ).ToList();
+   return exact.Count>0?exact:quality.Count>0?quality:same;
+  }
+  public static QueueEstimate Calculate(QueueData q,bool fast,Job active=null,double progress=0,double elapsed=0,long activeBytes=0){
+   var result=new QueueEstimate();
+   var history=(q.History??new List<CompressionSample>()).Where(x=>x!=null&&x.Before>0&&x.After>0).ToList();
+   // Earlier versions stored verified sizes but not wall-clock seconds.
+   var recorded=new HashSet<string>(history.Select(x=>x.Id));
+   var sizes=history.Concat(q.Jobs.Where(j=>!j.Test&&(j.State=="Готов"||j.State=="Заменён")&&j.Before>0&&j.After>0&&!recorded.Contains(j.Id)).Select(j=>CompressionSample.From(j,0,fast))).ToList();
+   var timing=history.Where(x=>x.Seconds>0&&!Double.IsInfinity(x.Seconds)&&!Double.IsNaN(x.Seconds)).ToList();
+   foreach(var j in q.Jobs.Where(j=>!j.Test)){
+    long before=j==active?Math.Max(j.Before,activeBytes):j.Before;
+    if(!Pending(j)){
+     long known=(j.State=="Готов"||j.State=="Заменён")&&j.After>0?j.After:before;
+     if(known<=0)result.SizeKnown=false;else result.Bytes+=known;continue;
+    }
+    result.Remaining++;
+    var ratios=Comparable(sizes,j,fast);
+    if(before<=0||ratios.Count==0)result.SizeKnown=false;
+    else{
+     double ratio=ratios.Sum(x=>(double)x.After)/ratios.Sum(x=>(double)x.Before);
+     result.Bytes+=before*(ratio<=1-j.MinSaving/100.0?Math.Min(1,ratio):1);
+    }
+    var samples=Comparable(timing,j,fast);
+    double seconds=-1;
+    var durationSamples=samples.Where(x=>x.Duration>0).ToList();
+    if(j.Duration>0&&durationSamples.Count>0)seconds=j.Duration*durationSamples.Sum(x=>x.Seconds)/durationSamples.Sum(x=>x.Duration);
+    else if(before>0&&samples.Count>0)seconds=before*samples.Sum(x=>x.Seconds)/samples.Sum(x=>(double)x.Before);
+    if(j==active){
+     double fraction=Math.Max(0,Math.Min(1,progress/100));
+     if(fraction>=.1&&elapsed>=3){
+      double observed=elapsed*(1-fraction)/fraction;
+      seconds=seconds<0?observed:.5*Math.Max(0,seconds-elapsed)+.5*observed;
+     }else if(seconds>=0)seconds=Math.Max(0,seconds-elapsed);
+    }
+    if(seconds<0||Double.IsNaN(seconds)||Double.IsInfinity(seconds))result.TimeKnown=false;
+    else result.Seconds+=seconds;
+   }
+   return result;
+  }
  }
  public static class Core {
   public static readonly string Home=AppDomain.CurrentDomain.BaseDirectory;
@@ -121,8 +180,8 @@ namespace GameClips {
   }
   public const string ClockFilter="settb=1/90000,setpts='if(eq(N,0),PTS,max(PTS,PREV_OUTPTS+1))'";
   public static volatile bool Fast=true;
-  public static List<string> EncodeArgs(Job j,Media m,string dst){
-   bool fast=Fast;string pix=S(m.Video,"pix_fmt");bool ten=pix=="yuv420p10le"||pix=="p010le";
+  public static List<string> EncodeArgs(Job j,Media m,string dst,bool? fastOverride=null){
+   bool fast=fastOverride??Fast;string pix=S(m.Video,"pix_fmt");bool ten=pix=="yuv420p10le"||pix=="p010le";
    var a=new List<string>{"-hide_banner","-v","warning","-xerror","-nostdin","-n","-noautorotate","-i",j.Source,
     "-map","0","-map_metadata","0","-map_chapters","0","-c","copy","-c:v",""+(j.Codec=="AV1"?"av1_nvenc":"hevc_nvenc"),
     "-preset",j.Preset,"-tune","hq","-rc","vbr","-cq",j.CQ.ToString(),"-b:v","0","-multipass",fast?"disabled":"fullres",
@@ -161,7 +220,7 @@ namespace GameClips {
     if(S(x,"codec_type")!="video"&&S(x,"codec_type")!="audio"&&S(x,"codec_name")!=S(y,"codec_name"))throw new IOException("Изменился дополнительный поток");
    }
   }
-  public static void ProcessJob(Job j,CancellationToken c,Action<string,double> status){
+  public static void ProcessJob(Job j,CancellationToken c,Action<string,double> status,bool? fastOverride=null){
    var elapsed=Stopwatch.StartNew();
    string partial=OutputName(j)+".partial.mp4";string output=OutputName(j);bool ownPartial=false;
    j.Before=0;j.After=0;j.SourceHash=null;j.OutputHash=null;j.Output=null;
@@ -190,7 +249,7 @@ namespace GameClips {
     int encoded=0,decoded=0;
     string ah=AudioHash(j.Source,m,c);
     status("Кодирование "+j.Codec+" CQ "+j.CQ,5);ownPartial=true;
-    var args=EncodeArgs(j,m,partial);
+    var args=EncodeArgs(j,m,partial,fastOverride);
     Action<string> report=line=>{
      if(line.StartsWith("frame="))int.TryParse(line.Substring(6).Trim(),out encoded);
      if(line.StartsWith("out_time_us=")){double t=Num(line.Substring(12))/1000000;status("Кодирование "+j.Codec+" CQ "+j.CQ,5+Math.Max(0,Math.Min(75,t/m.Duration*75)));}

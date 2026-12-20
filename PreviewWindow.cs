@@ -15,22 +15,16 @@ namespace GameClips {
  public sealed class PreviewWindow:Ui {
   readonly string path;
   readonly WindowsFormsHost host;
-  readonly System.Windows.Forms.Panel video,renderSurface;
-  readonly Slider timeline,volume,zoomSlider;
-  readonly Button zoomButton;
+  readonly System.Windows.Forms.Panel video;
+  readonly Slider timeline,volume;
   readonly Grid layout;
-  readonly CropViewport crop=new CropViewport();
-  bool cropDirty=true,cropScheduled,mouseZoom,panning,resizing,rememberSize,fitDone;
+  bool resizing,rememberSize,fitDone;
   double videoAspect;
-  double zoomX=.5,zoomY=.5;
-  System.Drawing.Point panPoint;
   readonly Image freezeFrame;
   readonly Grid viewport;
   readonly string sizePrefs=Path.Combine(Core.Data,"preview-size.ini");
   readonly Func<bool> canReplace;
   readonly Action<string,double,long> replaced;
-  IntPtr mouseHook;
-  MouseHook mouseProc;
   long holdUntil;
   bool canSeek;
   readonly TextBlock time,status,volumeLabel;
@@ -172,69 +166,9 @@ namespace GameClips {
     else if(released&&!closed)Start();
    }
   }
-  [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent,IntPtr child);
-  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(NativePoint point);
-  [DllImport("user32.dll",SetLastError=true)] static extern IntPtr SetWindowsHookEx(int type,MouseHook proc,IntPtr module,uint thread);
-  [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
-  [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook,int code,IntPtr w,IntPtr l);
-  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
   [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr handle);
-  [StructLayout(LayoutKind.Sequential)] struct NativePoint{public int X,Y;}
-  [StructLayout(LayoutKind.Sequential)] struct MouseData{public NativePoint Point;public uint Data,Flags,Time;public IntPtr Extra;}
-  delegate IntPtr MouseHook(int code,IntPtr w,IntPtr l);
-  bool VideoHit(NativePoint p){
-   if(!video.IsHandleCreated||!video.Visible)return false;
-   var h=WindowFromPoint(p);return h==video.Handle||IsChild(video.Handle,h);
-  }
-  void WheelZoom(int delta,System.Drawing.Point pos){
-   if(delta==0)return;
-   var rect=video.RectangleToScreen(video.ClientRectangle);
-   zoomX=Math.Max(0,Math.Min(1,(pos.X-rect.Left)/Math.Max(1.0,rect.Width)));
-   zoomY=Math.Max(0,Math.Min(1,(pos.Y-rect.Top)/Math.Max(1.0,rect.Height)));
-   mouseZoom=true;
-   try{zoomSlider.Value=Math.Max(1,Math.Min(CropViewport.MaxZoom,zoomSlider.Value+delta/120.0*.15));}
-   finally{mouseZoom=false;}
-  }
-  IntPtr MouseInput(int code,IntPtr w,IntPtr l){
-   // Scope the hook to this active preview's own native video surface. No
-   // mouse events elsewhere are captured or retained.
-   try{
-    if(code>=0&&IsActive&&!closed&&!resizing&&player!=null){
-     int msg=w.ToInt32();var d=(MouseData)Marshal.PtrToStructure(l,typeof(MouseData));
-     var p=new System.Drawing.Point(d.Point.X,d.Point.Y);
-     if(msg==0x20A&&VideoHit(d.Point)){
-      int delta=(short)((d.Data>>16)&65535);Dispatcher.BeginInvoke(new Action(()=>WheelZoom(delta,p)));return new IntPtr(1);
-     }
-     if(msg==0x201&&crop.Zoom>1&&VideoHit(d.Point)){panning=true;panPoint=p;return new IntPtr(1);}
-     if(panning&&msg==0x200){
-      double dx=(p.X-panPoint.X)/Math.Max(1.0,video.ClientSize.Width),dy=(p.Y-panPoint.Y)/Math.Max(1.0,video.ClientSize.Height);
-      panPoint=p;crop.Pan(dx,dy);QueueCrop();return new IntPtr(1);
-     }
-     if(panning&&msg==0x202){panning=false;return new IntPtr(1);}
-    }
-   }catch(Exception e){Core.Log(e.Message);}
-   return CallNextHookEx(mouseHook,code,w,l);
-  }
-  void QueueCrop(){
-   cropDirty=true;if(cropScheduled)return;cropScheduled=true;
-   Dispatcher.BeginInvoke(DispatcherPriority.Render,new Action(()=>{cropScheduled=false;ApplyCrop();}));
-  }
-  void ApplyCrop(){
-   if(closed||video.IsDisposed||!cropDirty||resizing||video.ClientSize.Width<2||video.ClientSize.Height<2)return;
-   var bounds=crop.SurfaceBounds(video.ClientSize.Width,video.ClientSize.Height);
-   if(renderSurface.Bounds!=bounds)renderSurface.Bounds=bounds;
-   cropDirty=false;
-  }
-  void WheelMessage(ref MSG msg,ref bool handled){
-   if(mouseHook!=IntPtr.Zero||handled||msg.message!=0x20A||!IsActive||!video.IsHandleCreated)return;
-   var pos=System.Windows.Forms.Cursor.Position;
-   if(!video.RectangleToScreen(video.ClientRectangle).Contains(pos))return;
-   var h=video.Handle;
-   if(msg.hwnd!=h&&!IsChild(h,msg.hwnd)&&msg.hwnd!=new WindowInteropHelper(this).Handle)return;
-   WheelZoom((short)((msg.wParam.ToInt64()>>16)&65535),pos);handled=true;
-  }
   void BeginResize(){
-   if(resizing)return;resizing=true;rememberSize=true;panning=false;
+   if(resizing)return;resizing=true;rememberSize=true;
    if(player==null||video.ClientSize.Width<2||video.ClientSize.Height<2)return;
    // Native VLC has its own HWND. Hold a single frame during the sizing loop
    // rather than exposing the owner and repainting the D3D surface repeatedly.
@@ -252,7 +186,7 @@ namespace GameClips {
   void EndResize(){
    if(!resizing)return;resizing=false;
    Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
-    if(closed)return;FitSurface();video.Visible=true;host.Visibility=Visibility.Visible;freezeFrame.Visibility=Visibility.Collapsed;freezeFrame.Source=null;QueueCrop();
+    if(closed)return;FitSurface();video.Visible=true;host.Visibility=Visibility.Visible;freezeFrame.Visibility=Visibility.Collapsed;freezeFrame.Source=null;
    }));
   }
   IntPtr ResizeMessage(IntPtr h,int msg,IntPtr w,IntPtr l,ref bool handled){
@@ -323,13 +257,10 @@ namespace GameClips {
    Grid.SetRow(viewport,1);layout.Children.Add(viewport);
    host=new WindowsFormsHost();
    video=new System.Windows.Forms.Panel{BackColor=System.Drawing.Color.Black};
-   renderSurface=new System.Windows.Forms.Panel{BackColor=System.Drawing.Color.Black};
-   video.Controls.Add(renderSurface);video.Resize+=(s,e)=>QueueCrop();
    host.Child=video;viewport.Children.Add(host);
    freezeFrame=new Image{Stretch=Stretch.Uniform,Visibility=Visibility.Collapsed};viewport.Children.Add(freezeFrame);
    viewport.SizeChanged+=(s,e)=>FitSurface();
    SourceInitialized+=(s,e)=>((HwndSource)PresentationSource.FromVisual(this)).AddHook(ResizeMessage);
-   Deactivated+=(s,e)=>panning=false;
    SizeChanged+=(s,e)=>{if(fitDone&&WindowState==WindowState.Normal&&!resizing)rememberSize=true;};
    var panel=new StackPanel();Grid.SetRow(panel,2);layout.Children.Add(panel);
    status=new TextBlock{Text="Открываем видео…",Margin=new Thickness(0,0,0,4)};
@@ -361,25 +292,7 @@ namespace GameClips {
    volume.ValueChanged+=(s,e)=>{int v=(int)volume.Value;mute.Content=v==0?"\uE74F":"\uE767";if(v>0)lastVolume=v;volumeLabel.Text=v+"%";if(player!=null){player.SetVolume(v);player.Mute(v==0);}};
    var rightGroup=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Center};
    Grid.SetColumn(rightGroup,2);buttons.Children.Add(rightGroup);
-   zoomSlider=new Slider{Minimum=1,Maximum=CropViewport.MaxZoom,Value=1,Width=129,Visibility=Visibility.Collapsed,VerticalAlignment=VerticalAlignment.Center,ToolTip="Масштаб 100–250%"};
-   rightGroup.Children.Add(zoomSlider);
-   zoomButton=Glyph("\uE71E","Масштаб",()=>{if(zoomSlider.IsVisible){zoomSlider.Value=1;zoomSlider.Visibility=Visibility.Collapsed;}else zoomSlider.Visibility=Visibility.Visible;});
-   rightGroup.Children.Add(zoomButton);
-   trim=Glyph("\uE8C6","Обрезать клип",Edit);trim.Margin=new Thickness(7,0,0,0);rightGroup.Children.Add(trim);
-   zoomSlider.ValueChanged+=(s,e)=>{
-    crop.ZoomAt(zoomSlider.Value,mouseZoom?zoomX:.5,mouseZoom?zoomY:.5);
-    zoomSlider.ToolTip=String.Format("{0:0}%",crop.Zoom*100);zoomButton.ToolTip="Масштаб "+zoomSlider.ToolTip;
-    if(crop.Zoom>1)zoomSlider.Visibility=Visibility.Visible;QueueCrop();
-   };
-   Follow(zoomSlider);
-   host.PreviewMouseWheel+=(s,e)=>{if(mouseHook==IntPtr.Zero){WheelZoom(e.Delta,System.Windows.Forms.Cursor.Position);e.Handled=true;}};
-   foreach(var nativePanel in new[]{video,renderSurface}){
-    nativePanel.MouseWheel+=(s,e)=>{if(mouseHook==IntPtr.Zero)WheelZoom(e.Delta,System.Windows.Forms.Cursor.Position);};
-    nativePanel.MouseDown+=(s,e)=>{if(mouseHook==IntPtr.Zero&&e.Button==System.Windows.Forms.MouseButtons.Left&&crop.Zoom>1){panning=true;panPoint=nativePanel.PointToScreen(e.Location);nativePanel.Capture=true;}};
-    nativePanel.MouseMove+=(s,e)=>{if(mouseHook==IntPtr.Zero&&panning){var p=nativePanel.PointToScreen(e.Location);crop.Pan((p.X-panPoint.X)/Math.Max(1.0,video.Width),(p.Y-panPoint.Y)/Math.Max(1.0,video.Height));panPoint=p;QueueCrop();}};
-    nativePanel.MouseUp+=(s,e)=>{if(mouseHook==IntPtr.Zero&&panning){panning=false;nativePanel.Capture=false;}};
-   }
-   ComponentDispatcher.ThreadFilterMessage+=WheelMessage;
+   trim=Glyph("\uE8C6","Обрезать клип",Edit);rightGroup.Children.Add(trim);
    editor=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,2,0,7)};
    panel.Children.Add(editor);
    var trimTools=new Grid{Margin=new Thickness(0,0,0,4)};
@@ -396,9 +309,9 @@ namespace GameClips {
    panel.Children.Add(buttons);
    Follow(timeline,drag=>{if(drag)scrubbing=true;else FinishSeek();});Follow(volume);
    timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(100)};timer.Tick+=(s,e)=>Tick();
-   ContentRendered+=(s,e)=>{if(player==null&&!closed){mouseProc=MouseInput;mouseHook=SetWindowsHookEx(14,mouseProc,GetModuleHandle(null),0);Start();}};
+   ContentRendered+=(s,e)=>{if(player==null&&!closed)Start();};
    PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(exporting)return;if(editing)Edit();else Close();}else if(e.Key==Key.Space&&!(Keyboard.FocusedElement is Button)&&!(Keyboard.FocusedElement is Slider)){e.Handled=true;Toggle();}};
-   Closing+=(s,e)=>{if(exporting){e.Cancel=true;return;}StoreSize();closed=true;lifetime.Cancel();timer.Stop();ComponentDispatcher.ThreadFilterMessage-=WheelMessage;if(mouseHook!=IntPtr.Zero){UnhookWindowsHookEx(mouseHook);mouseHook=IntPtr.Zero;}if(player!=null){player.Dispose();player=null;}};
+   Closing+=(s,e)=>{if(exporting){e.Cancel=true;return;}StoreSize();closed=true;lifetime.Cancel();timer.Stop();if(player!=null){player.Dispose();player=null;}};
   }
   async void Start(){
    var ct=lifetime.Token;
@@ -407,7 +320,7 @@ namespace GameClips {
     var media=await System.Threading.Tasks.Task.Run(()=>Core.Probe(path,ct));
     if(closed)return;
     if(!fitDone)Fit(media);
-    cropDirty=true;ApplyCrop();player=new LivePlayer(path,renderSurface.Handle,media.Audio.Count);player.SetVolume((int)volume.Value);player.Play();cropDirty=true;volumeApplied=false;play.IsEnabled=true;timer.Start();
+    player=new LivePlayer(path,video.Handle,media.Audio.Count);player.SetVolume((int)volume.Value);player.Play();volumeApplied=false;play.IsEnabled=true;timer.Start();
    }catch(Exception e){if(!closed){Core.Log(e.ToString());status.Text=e.Message;}}
   }
   void FinishSeek(){
@@ -420,7 +333,7 @@ namespace GameClips {
     int state=player.State;
     if(state==3||state==1||state==2){player.Pause(true);play.Content="\uE768";}
     else if(state==4){player.Pause(false);play.Content="\uE769";}
-    else {player.Stop();player.Play();volumeApplied=false;cropDirty=true;play.Content="\uE769";}
+    else {player.Stop();player.Play();volumeApplied=false;play.Content="\uE769";}
    }catch(Exception e){status.Text=e.Message;Core.Log(e.ToString());}
   }
   static string Stamp(long milliseconds){
@@ -438,7 +351,7 @@ namespace GameClips {
    // Once seekability is known, do not disable the slider during transient buffering.
    if(length>0&&player.Seekable)canSeek=true;
    if(!scrubbing)timeline.IsEnabled=canSeek;
-   try{player.Sync();ApplyCrop();}catch(Exception e){Core.Log(e.ToString());}
+   try{player.Sync();}catch(Exception e){Core.Log(e.ToString());}
    if(!scrubbing&&DateTime.UtcNow.Ticks>=holdUntil){updating=true;try{
     if(length>0)timeline.Maximum=length;
     timeline.Value=state==6?timeline.Maximum:Math.Min(timeline.Maximum,Math.Max(0,player.Time));

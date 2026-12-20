@@ -4,33 +4,6 @@ using System.Windows.Input;
 using System.Windows.Media;
 
 namespace GameClips {
- public sealed class CropViewport {
-  public const double MaxZoom=2.5;
-  public double Zoom{get;private set;}
-  public double X{get;private set;}
-  public double Y{get;private set;}
-  public CropViewport(){Zoom=1;}
-  static double Clamp(double x,double low,double high){return Math.Max(low,Math.Min(high,x));}
-  void Limit(){double max=1-1/Zoom;X=Clamp(X,0,max);Y=Clamp(Y,0,max);}
-  public void ZoomAt(double level,double x,double y){
-   x=Clamp(x,0,1);y=Clamp(y,0,1);level=Clamp(level,1,MaxZoom);
-   X+=x/Zoom-x/level;Y+=y/Zoom-y/level;Zoom=level;Limit();
-  }
-  public void Pan(double dx,double dy){X-=dx/Zoom;Y-=dy/Zoom;Limit();}
-  // The native renderer is scaled as a whole; the parent HWND clips it.
-  public System.Drawing.Rectangle SurfaceBounds(int width,int height){
-   int w=Math.Max(width,(int)Math.Round(width*Zoom)),h=Math.Max(height,(int)Math.Round(height*Zoom));
-   int x=Math.Max(width-w,Math.Min(0,-(int)Math.Round(X*w))),y=Math.Max(height-h,Math.Min(0,-(int)Math.Round(Y*h)));
-   return new System.Drawing.Rectangle(x,y,w,h);
-  }
-  public string Geometry(uint width,uint height){
-   if(Zoom<=1||width<2||height<2)return "";
-   int w=Math.Max(2,((int)(width/Zoom)/2)*2),h=Math.Max(2,((int)(height/Zoom)/2)*2);
-   int x=Math.Max(0,Math.Min((int)width-w,((int)Math.Round(X*width)/2)*2));
-   int y=Math.Max(0,Math.Min((int)height-h,((int)Math.Round(Y*height)/2)*2));
-   return w+"x"+h+"+"+x+"+"+y;
-  }
- }
  // Shared clip timeline: two trim handles plus an independent playback head.
  public sealed class TrimTimeline:FrameworkElement {
   public double Total{get;private set;}

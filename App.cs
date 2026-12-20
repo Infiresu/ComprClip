@@ -33,14 +33,24 @@ namespace GameClips {
   DataGrid grid;
   TextBlock feedback;
   SmoothProgress progress;
-  Button add,folder,all,run,free,del,stop,settings,scan,finishSelect;
+  DispatcherTimer estimateTimer;
+  Stopwatch activeClock;
+  double activeProgress;
+  long activeBytes;
+
+  Button add,folder,all,run,free,del,stop,settings,scan;
   bool busy,scanning,downloading,available,desc,multiSelect;
   string sort;
   CancellationTokenSource cancel,preview;
   List<Row> tree;
   Dictionary<Job,Row> jobRows=new Dictionary<Job,Row>();
   Dictionary<string,Row> dirRows=new Dictionary<string,Row>(StringComparer.OrdinalIgnoreCase);
-  Row selectionAnchor;
+  Row selectionAnchor,dragStart;
+  HashSet<Row> dragBase;
+  Point dragPoint;
+  bool dragging,selectionBatch;
+  DispatcherTimer dragTimer;
+
   bool playingPreview;Job watching,replacing,activeJob;
   readonly HashSet<Job> deleteLocks=new HashSet<Job>();
   HashSet<string> folded=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -54,7 +64,7 @@ namespace GameClips {
   void Error(string s){MessageBox.Show(this,s,"ComprClip",MessageBoxButton.OK,MessageBoxImage.Warning);}
   void Save(){Core.Save(q);}
   public MainForm(){
-   Title="ComprClip 0.6.3";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
+   Title="ComprClip 0.6.4";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
    using(var stream=Resource("Main"))root=(Grid)XamlReader.Load(stream);var shell=new Grid();shell.Children.Add(root);Content=shell;
    Get<Image>("Logo").Source=Icon;
    var w=Get<StackPanel>("WindowButtons").Children;
@@ -80,7 +90,7 @@ namespace GameClips {
    a.Add(free=Btn("Освободить место",()=>Work(Files(),true,true)));
    a.Add(del=Btn("Удалить",()=>Delete(Files())));del.SetResourceReference(Button.ForegroundProperty,"danger");
    a.Add(stop=Btn("Стоп",()=>cancel.Cancel()));
-   a.Add(finishSelect=Btn("Завершить выбор",()=>SetMultiSelect(false)));finishSelect.Visibility=Visibility.Collapsed;
+   grid.Tag=false;
    foreach(Button b in a)b.Margin=new Thickness(0,0,7,8);
    Column("Длительность","Duration",120);Column("Кодек / CQ","Codec",107);Column("До","Before",92);Column("После","After",92);
    Column("Экономия","Saving",105);Column("Состояние","State",135);Column("Детали","Note",185);
@@ -89,8 +99,8 @@ namespace GameClips {
     else{desc=sort==e.Column.SortMemberPath;sort=e.Column.SortMemberPath;}
     Render();
    };
-   grid.SelectionChanged+=(s,e)=>Buttons();
-   grid.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape&&multiSelect){SetMultiSelect(false);e.Handled=true;}};
+   grid.SelectionChanged+=(s,e)=>{if(!selectionBatch)Buttons();};
+   grid.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){FinishDragSelection();if(multiSelect){SetMultiSelect(false);e.Handled=true;}}};
    grid.PreviewMouseLeftButtonDown+=(s,e)=>{
     var source=e.OriginalSource as DependencyObject;
     if(e.ClickCount==2&&Ancestor<System.Windows.Controls.Primitives.DataGridColumnHeader>(source)!=null&&Ancestor<System.Windows.Controls.Primitives.Thumb>(source)==null){
@@ -105,12 +115,21 @@ namespace GameClips {
      if(!folded.Add(r.Dir))folded.Remove(r.Dir);Render();
     }else if(!r.Folder&&choose){
      if(e.ClickCount==2)return;
-     SetMultiSelect(true);SelectRow(r,true,false);
+     if(multiSelect)SelectRow(r,true,false);
     }else if(!r.Folder&&e.ClickCount==2&&!multiSelect&&!ctrl&&!shift){
      if(r.J!=replacing&&!deleteLocks.Contains(r.J))Open(r.J,false);
-    }else if(e.ClickCount==1)SelectRow(r,ctrl,shift);
+    }else if(e.ClickCount==1){
+     var previous=new HashSet<Row>(Selected().Where(x=>!x.Folder));
+     Row anchor=selectionAnchor??grid.SelectedItem as Row;
+     SelectRow(r,ctrl,shift);
+     if(!r.Folder)BeginDragSelection(shift&&anchor!=null&&!anchor.Folder?anchor:r,e.GetPosition(grid),ctrl||multiSelect?previous:new HashSet<Row>());
+    }
    };
+   grid.PreviewMouseMove+=(s,e)=>{if(dragStart!=null){if(e.LeftButton!=MouseButtonState.Pressed){FinishDragSelection();return;}DragSelectionAt(e.GetPosition(grid));e.Handled=true;}};
+   grid.PreviewMouseLeftButtonUp+=(s,e)=>{if(dragStart!=null){DragSelectionAt(e.GetPosition(grid));FinishDragSelection();e.Handled=true;}};
+   grid.LostMouseCapture+=(s,e)=>{if(!grid.IsMouseCaptured)FinishDragSelection();};
    grid.PreviewMouseRightButtonDown+=(s,e)=>{
+    FinishDragSelection();
     e.Handled=true;var r=Hit(e);if(r==null)return;
     if(!grid.SelectedItems.Contains(r)){if(!multiSelect||r.Folder)grid.UnselectAll();grid.SelectedItems.Add(r);selectionAnchor=r;}
     var jobs=Files();var m=Menu();
@@ -133,6 +152,8 @@ namespace GameClips {
    };
    AllowDrop=true;Drop+=(s,e)=>{if(!busy&&!downloading&&e.Data.GetDataPresent(DataFormats.FileDrop))Scan(((string[])e.Data.GetData(DataFormats.FileDrop)).Where(Directory.Exists).ToArray());};
    Loaded+=(s,e)=>{Smooth();Render();Previews();if(auto)CheckRelease(true);};
+   estimateTimer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};estimateTimer.Tick+=(s,e)=>RefreshEstimate();
+   Loaded+=(s,e)=>estimateTimer.Start();Closed+=(s,e)=>{estimateTimer.Stop();FinishDragSelection();};
    Closing+=(s,e)=>{if(busy){e.Cancel=true;cancel.Cancel();feedback.Text="Остановка… После завершения закройте окно.";return;}if(preview!=null)preview.Cancel();try{Save();}catch(Exception ex){Error(ex.Message);}};
    feedback.Text=available?"NVENC   •   Выберите клипы или папку. Для нескольких клипов используйте Ctrl или Shift.":"Не найдены FFmpeg и FFprobe. Переустановите программу.";
   }
@@ -158,7 +179,7 @@ namespace GameClips {
   void SetMultiSelect(bool value){
    multiSelect=value;
    if(value)foreach(var row in Selected().Where(x=>x.Folder))grid.SelectedItems.Remove(row);
-   finishSelect.Visibility=value?Visibility.Visible:Visibility.Collapsed;
+   grid.Tag=value;
    Buttons();
   }
   void SelectRow(Row row,bool ctrl,bool shift){
@@ -176,6 +197,56 @@ namespace GameClips {
     foreach(var item in Selected().Where(x=>x.Folder!=row.Folder))grid.SelectedItems.Remove(item);
     if(grid.SelectedItems.Contains(row))grid.SelectedItems.Remove(row);else grid.SelectedItems.Add(row);selectionAnchor=row;
    }else{grid.UnselectAll();grid.SelectedItems.Add(row);selectionAnchor=row;}
+  }
+  void BeginDragSelection(Row start,Point point,HashSet<Row> previous){
+   if(!grid.Items.Contains(start))return;
+   dragStart=start;dragPoint=point;dragBase=previous;dragging=false;
+   if(!Mouse.Capture(grid,CaptureMode.SubTree)){dragStart=null;dragBase=null;return;}
+   if(dragTimer==null){dragTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(45)};dragTimer.Tick+=(s,e)=>DragScroll();}
+   dragTimer.Start();
+  }
+  void FinishDragSelection(){
+   if(dragStart==null)return;
+   dragStart=null;dragBase=null;dragging=false;if(dragTimer!=null)dragTimer.Stop();
+   if(grid.IsMouseCaptured)grid.ReleaseMouseCapture();
+  }
+  void SelectDragRange(Row start,Row end,IEnumerable<Row> previous){
+   int a=grid.Items.IndexOf(start),b=grid.Items.IndexOf(end);if(a<0||b<0)return;
+   var selected=new HashSet<Row>(previous.Where(r=>!r.Folder&&grid.Items.Contains(r)));
+   for(int i=Math.Min(a,b);i<=Math.Max(a,b);i++){var row=(Row)grid.Items[i];if(!row.Folder)selected.Add(row);}
+   selectionBatch=true;
+   try{
+    foreach(var row in Selected())if(!selected.Contains(row))grid.SelectedItems.Remove(row);
+    foreach(var row in selected)if(!grid.SelectedItems.Contains(row))grid.SelectedItems.Add(row);
+   }finally{selectionBatch=false;Buttons();}
+   selectionAnchor=start;
+  }
+  void DragSelectionAt(Point p){
+   if(dragStart==null)return;
+   if(!dragging&&Math.Abs(p.X-dragPoint.X)<SystemParameters.MinimumHorizontalDragDistance&&Math.Abs(p.Y-dragPoint.Y)<SystemParameters.MinimumVerticalDragDistance)return;
+   dragging=true;
+   var viewer=Child<ScrollViewer>(grid);if(viewer==null)return;
+   // Hit-test a row at its actual Y rather than the captured control. Clamp to
+   // the visible content so dragging outside the table continues selecting.
+   double top=grid.ColumnHeaderHeight+2,bottom=Math.Max(top,grid.ActualHeight-20);
+   double x=Math.Max(4,Math.Min(grid.ActualWidth-24,p.X)),y=Math.Max(top,Math.Min(bottom,p.Y));
+   var hit=Ancestor<DataGridRow>(grid.InputHitTest(new Point(x,y)) as DependencyObject);
+   if(hit==null){
+    // When the last row is followed by whitespace, clamp to a realized row.
+    var realized=grid.Items.Cast<Row>().Select(r=>grid.ItemContainerGenerator.ContainerFromItem(r) as DataGridRow).Where(r=>r!=null).ToList();
+    hit=realized.Where(r=>{var t=r.TranslatePoint(new Point(0,0),grid).Y;return t<bottom&&t+r.ActualHeight>top;}).OrderBy(r=>Math.Abs(r.TranslatePoint(new Point(0,r.ActualHeight/2),grid).Y-y)).FirstOrDefault();
+   }
+   if(hit!=null&&hit.Item is Row)SelectDragRange(dragStart,(Row)hit.Item,dragBase);
+  }
+  void DragScroll(){
+   if(dragStart==null)return;
+   if(Mouse.LeftButton!=MouseButtonState.Pressed){FinishDragSelection();return;}
+   if(!dragging)return;
+   var p=Mouse.GetPosition(grid);var viewer=Child<ScrollViewer>(grid);if(viewer==null)return;
+   if(p.Y<grid.ColumnHeaderHeight+10)viewer.ScrollToVerticalOffset(Math.Max(0,viewer.VerticalOffset-42));
+   else if(p.Y>grid.ActualHeight-26)viewer.ScrollToVerticalOffset(Math.Min(viewer.ScrollableHeight,viewer.VerticalOffset+42));
+   else return;
+   grid.UpdateLayout();DragSelectionAt(p);
   }
   void RevealFolders(IEnumerable<string> paths){
    try{foreach(var p in paths){if(!Directory.Exists(p))throw new IOException("Папка не найдена: "+p);Process.Start("explorer.exe",Core.Quote(p));}}
@@ -211,6 +282,7 @@ namespace GameClips {
    grid.Unloaded+=(s,e)=>stopScroll();
   }
   void Render(){
+   FinishDragSelection();
    var chosen=new HashSet<Job>(Files());var dirs=new HashSet<string>(Selected().Where(x=>x.Folder).Select(x=>x.Dir),StringComparer.OrdinalIgnoreCase);var anchor=selectionAnchor;
    tree=Row.Build(q,folded,sort??"Name",desc);var rows=tree.SelectMany(x=>x.Walk(false)).ToList();
    jobRows.Clear();dirRows.Clear();selectionAnchor=null;
@@ -223,10 +295,21 @@ namespace GameClips {
    foreach(var r in rows)if(r.Folder?dirs.Contains(r.Dir):chosen.Contains(r.J))grid.SelectedItems.Add(r);
    if(anchor!=null)selectionAnchor=rows.FirstOrDefault(r=>r.Folder==anchor.Folder&&(r.Folder?r.Dir==anchor.Dir:r.J==anchor.J));
    Get<StackPanel>("Empty").Visibility=rows.Count==0?Visibility.Visible:Visibility.Collapsed;
-   Stats();Buttons();
+   Stats();Buttons();RefreshEstimate();
   }
   void Stats(){
    Get<TextBlock>("Summary").Text=string.Format("{0} клипов    •    Ожидают   {1}    •    К освобождению   {2}    •    Освобождено   {3}    •    Ошибки   {4}",q.Jobs.Count,q.Jobs.Count(j=>j.State=="Ожидает"),Savings("Готов"),Savings("Заменён"),q.Jobs.Count(j=>j.State=="Ошибка"||j.State=="Проверить замену"));
+  }
+  void RefreshEstimate(){
+   var estimate=QueueEstimate.Calculate(q,Core.Fast,activeJob,activeProgress,activeClock==null?0:activeClock.Elapsed.TotalSeconds,activeBytes);
+   var eta=Get<TextBlock>("Eta");var projected=Get<TextBlock>("ProjectedSize");
+   eta.Text="Время: "+(estimate.Remaining==0?"—":estimate.TimeKnown?"≈ "+EstimateTime(estimate.Seconds):"нет данных");
+   projected.Text="Итог: "+(q.Jobs.Count==0?"—":estimate.SizeKnown?"≈ "+Row.Size((long)Math.Min(long.MaxValue/2.0,estimate.Bytes)):"нет данных");
+  }
+  static string EstimateTime(double seconds){
+   if(seconds<60)return "< 1 мин";
+   long minutes=(long)Math.Ceiling(Math.Min(1e9,Math.Max(0,seconds))/60);
+   return minutes>=60?(minutes/60)+" ч "+(minutes%60)+" мин":minutes+" мин";
   }
   string Savings(string state){return Row.Size(q.Jobs.Where(j=>!j.Test&&j.State==state).Sum(j=>Math.Max(0,j.Before-j.After)));}
   static bool SafeDelete(Job j){return !j.Test&&j.State!="Проверить замену"&&j.State!="Замена"&&j.State!="Обработка";}
@@ -309,7 +392,7 @@ namespace GameClips {
     string dir=Path.GetDirectoryName(j.Source);
     while(dir!=null&&dirRows.TryGetValue(dir,out row)){row.RefreshPreview();dir=Path.GetDirectoryName(dir);}
    }
-   if(sort=="Duration")Render();
+   if(sort=="Duration"&&dragStart==null)Render();
   }
   async void Work(IEnumerable<Job> input,bool replace,bool ready){
    if(busy||downloading)return;
@@ -325,12 +408,19 @@ namespace GameClips {
      // A preview or deletion confirmation reserves the source before any destructive operation.
      while(watching==j||deleteLocks.Contains(j)){feedback.Text=prefix+"Ожидаем закрытия просмотра или подтверждения";await Task.Delay(150,ct);}
      if(!q.Jobs.Contains(j)||!(ready?j.State=="Готов"&&!j.Test:replace?Batch(j):Eligible(j)))continue;
-     activeJob=j;Buttons();progress.Set(0,true);
+     activeJob=j;activeBytes=j.Before;activeProgress=0;Buttons();progress.Set(0,true);
      try{
       if(j.State!="Готов"){
-       j.State="Обработка";Save();UpdateRow(j);
-       var report=new Progress<Tuple<string,double>>(x=>{if(activeJob==j){feedback.Text=prefix+x.Item1;progress.Set(x.Item2);}});
-       await Task.Run(()=>Core.ProcessJob(j,ct,(s,p)=>((IProgress<Tuple<string,double>>)report).Report(Tuple.Create(s,p))));
+       bool fast=Core.Fast;activeClock=Stopwatch.StartNew();j.State="Обработка";Save();UpdateRow(j);
+       var report=new Progress<Tuple<string,double>>(x=>{if(activeJob==j){feedback.Text=prefix+x.Item1;activeProgress=x.Item2;progress.Set(x.Item2);}});
+       await Task.Run(()=>Core.ProcessJob(j,ct,(s,p)=>((IProgress<Tuple<string,double>>)report).Report(Tuple.Create(s,p)),fast));
+       activeClock.Stop();
+       if(j.State=="Готов"&&j.Before>0&&j.After>0){
+        if(q.History==null)q.History=new List<CompressionSample>();
+        q.History.Add(CompressionSample.From(j,activeClock.Elapsed.TotalSeconds,fast));
+        if(q.History.Count>150)q.History.RemoveRange(0,q.History.Count-150);
+       }
+       activeClock=null;RefreshEstimate();
        Save();UpdateRow(j);
       }
       if(replace&&j.State=="Готов"){
@@ -339,7 +429,7 @@ namespace GameClips {
        replacing=j;try{await Task.Run(()=>Core.ReplaceOriginal(j,ct,()=>Dispatcher.Invoke(new Action(Save))));}
        finally{replacing=null;}UpdateRow(j);
       }
-     }finally{activeJob=null;Buttons();}
+     }finally{activeJob=null;activeClock=null;activeProgress=0;activeBytes=0;Buttons();RefreshEstimate();}
     }
     feedback.Text="Завершено   •   "+string.Join("    ",jobs.Where(q.Jobs.Contains).GroupBy(j=>j.State).Select(g=>g.Key+"  "+g.Count()));
    }catch(OperationCanceledException){feedback.Text="Остановлено";}catch(Exception e){Core.Log(e.ToString());feedback.Text="Обработка остановлена";Error(e.Message);}finally{End();}

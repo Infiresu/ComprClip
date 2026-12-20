@@ -14,9 +14,11 @@ namespace GameClips {
  // One lightweight animated progress surface shared by the queue and installer.
  public sealed class SmoothProgress:FrameworkElement {
   double target,shown,phase;TimeSpan last;
+  public static readonly DependencyProperty TrackBrushProperty=DependencyProperty.Register("TrackBrush",typeof(Brush),typeof(SmoothProgress),new FrameworkPropertyMetadata(Brushes.DimGray,FrameworkPropertyMetadataOptions.AffectsRender));
+  public static readonly DependencyProperty FillBrushProperty=DependencyProperty.Register("FillBrush",typeof(Brush),typeof(SmoothProgress),new FrameworkPropertyMetadata(Brushes.Gold,FrameworkPropertyMetadataOptions.AffectsRender));
   readonly System.Windows.Threading.DispatcherTimer timer;
   public SmoothProgress(){
-   Height=6;SnapsToDevicePixels=true;
+   Height=6;SnapsToDevicePixels=true;SetResourceReference(TrackBrushProperty,"line");SetResourceReference(FillBrushProperty,"gold");
    timer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render){Interval=TimeSpan.FromMilliseconds(16)};
    timer.Tick+=(s,e)=>Frame();
    Loaded+=(s,e)=>Wake();Unloaded+=(s,e)=>timer.Stop();
@@ -38,8 +40,8 @@ namespace GameClips {
   protected override void OnRender(DrawingContext dc){
    base.OnRender(dc);double w=ActualWidth,h=ActualHeight;
    if(w<=0||h<=0)return;double r=h/2;
-   var track=TryFindResource("line") as Brush??Brushes.DimGray;
-   var fill=TryFindResource("gold") as Brush??Brushes.Gold;
+   var track=GetValue(TrackBrushProperty) as Brush??Brushes.DimGray;
+   var fill=GetValue(FillBrushProperty) as Brush??Brushes.Gold;
    dc.DrawRoundedRectangle(track,null,new Rect(0,0,w,h),r,r);
    double end=w*shown/100;if(end<=0)return;
    var rect=new Rect(0,0,end,h);
@@ -52,6 +54,63 @@ namespace GameClips {
    }
    dc.Pop();
   }
+ }
+ // HSV wheel: hue is the angle (red at the top), saturation is the radius.
+ public sealed class AccentWheel:FrameworkElement {
+  const int Pixels=256;
+  static System.Windows.Media.Imaging.BitmapSource image;
+  public double Hue{get;private set;}
+  public double Saturation{get;private set;}
+  public double Value{get;private set;}
+  public event Action Changed;
+  public AccentWheel(){Width=216;Height=216;Focusable=true;Cursor=Cursors.Hand;HorizontalAlignment=HorizontalAlignment.Center;Value=1;}
+  static double Clamp(double x){return Math.Max(0,Math.Min(1,x));}
+  public static Color Hsv(double h,double s,double v){
+   h=(h%360+360)%360;s=Clamp(s);v=Clamp(v);
+   double c=v*s,x=c*(1-Math.Abs((h/60)%2-1)),m=v-c,r=0,g=0,b=0;
+   if(h<60){r=c;g=x;}else if(h<120){r=x;g=c;}else if(h<180){g=c;b=x;}
+   else if(h<240){g=x;b=c;}else if(h<300){r=x;b=c;}else{r=c;b=x;}
+   return Color.FromRgb((byte)Math.Round((r+m)*255),(byte)Math.Round((g+m)*255),(byte)Math.Round((b+m)*255));
+  }
+  public Color SelectedColor{get{return Hsv(Hue,Saturation,Value);}}
+  public void SetColor(Color color){
+   double r=color.R/255.0,g=color.G/255.0,b=color.B/255.0;
+   double max=Math.Max(r,Math.Max(g,b)),min=Math.Min(r,Math.Min(g,b)),d=max-min;
+   Value=max;Saturation=max<=0?0:d/max;
+   if(d>0){Hue=60*(max==r?(g-b)/d:max==g?2+(b-r)/d:4+(r-g)/d);Hue=(Hue+360)%360;}
+   InvalidateVisual();
+  }
+  public void Adjust(double saturation,double value){Saturation=Clamp(saturation);Value=Clamp(value);Notify();}
+  void Notify(){InvalidateVisual();var handler=Changed;if(handler!=null)handler();}
+  static System.Windows.Media.Imaging.BitmapSource WheelImage(){
+   if(image!=null)return image;
+   var pixels=new byte[Pixels*Pixels*4];double radius=Pixels/2.0;
+   for(int y=0;y<Pixels;y++)for(int x=0;x<Pixels;x++){
+    double dx=x+.5-radius,dy=y+.5-radius,dist=Math.Sqrt(dx*dx+dy*dy);
+    if(dist>radius+.5)continue;
+    var c=Hsv(Math.Atan2(dx,-dy)*180/Math.PI,dist/radius,1);
+    int i=(y*Pixels+x)*4;pixels[i]=c.B;pixels[i+1]=c.G;pixels[i+2]=c.R;pixels[i+3]=(byte)Math.Round(255*Clamp(radius+.5-dist));
+   }
+   image=System.Windows.Media.Imaging.BitmapSource.Create(Pixels,Pixels,96,96,PixelFormats.Bgra32,null,pixels,Pixels*4);image.Freeze();return image;
+  }
+  protected override void OnRender(DrawingContext dc){
+   base.OnRender(dc);double radius=Math.Min(ActualWidth,ActualHeight)/2-5;
+   if(radius<=0)return;var center=new Point(ActualWidth/2,ActualHeight/2);
+   dc.DrawImage(WheelImage(),new Rect(center.X-radius,center.Y-radius,2*radius,2*radius));
+   double angle=Hue*Math.PI/180;var marker=new Point(center.X+Math.Sin(angle)*radius*Saturation,center.Y-Math.Cos(angle)*radius*Saturation);
+   dc.DrawEllipse(new SolidColorBrush(SelectedColor),new Pen(Brushes.Black,3),marker,7,7);
+   dc.DrawEllipse(null,new Pen(Brushes.White,1.5),marker,7,7);
+  }
+  void Update(Point point){
+   double x=point.X-ActualWidth/2,y=point.Y-ActualHeight/2,radius=Math.Min(ActualWidth,ActualHeight)/2-5;
+   if(radius<=0)return;
+   double distance=Math.Sqrt(x*x+y*y);Saturation=Clamp(distance/radius);
+   if(distance>.01)Hue=(Math.Atan2(x,-y)*180/Math.PI+360)%360;
+   Notify();
+  }
+  protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){base.OnMouseLeftButtonDown(e);Focus();if(CaptureMouse()){Update(e.GetPosition(this));e.Handled=true;}}
+  protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);if(IsMouseCaptured&&e.LeftButton==MouseButtonState.Pressed){Update(e.GetPosition(this));e.Handled=true;}}
+  protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){base.OnMouseLeftButtonUp(e);if(IsMouseCaptured){Update(e.GetPosition(this));ReleaseMouseCapture();e.Handled=true;}}
  }
  public class Ui:Window {
   public static Stream Resource(string key){return Assembly.GetExecutingAssembly().GetManifestResourceStream(key);}
@@ -77,6 +136,11 @@ namespace GameClips {
    if(mode<0||mode>2||!ValidAccent(accent))throw new ArgumentException("Неверная палитра");
    Directory.CreateDirectory(Path.GetDirectoryName(appearance));
    File.WriteAllLines(appearance,new[]{mode.ToString(),accent});
+   PreviewAppearance(mode,accent);
+  }
+  public static void PreviewAppearance(int mode,string accent){
+   if(mode<0||mode>2||!ValidAccent(accent))throw new ArgumentException("Неверная палитра");
+   if(ThemeMode==mode&&Accent==accent)return;
    ThemeMode=mode;Accent=accent;RefreshWindows();
   }
   static void RefreshWindows(){

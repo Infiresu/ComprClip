@@ -13,6 +13,10 @@ class SmokeTest {
   var h=d as DataGridColumnHeader;if(h!=null&&h.Column!=null)yield return h;
   for(int i=0;i<VisualTreeHelper.GetChildrenCount(d);i++)foreach(var item in FindHeaders(VisualTreeHelper.GetChild(d,i)))yield return item;
  }
+ static System.Collections.Generic.IEnumerable<Border> Choices(DependencyObject d){
+  var border=d as Border;if(border!=null&&border.Tag as string=="choose")yield return border;
+  for(int i=0;i<VisualTreeHelper.GetChildrenCount(d);i++)foreach(var item in Choices(VisualTreeHelper.GetChild(d,i)))yield return item;
+ }
  [STAThread] static void Main(){
   if(File.Exists(Core.StatePath)||File.Exists(Path.Combine(Core.Data,"settings.ini")))throw new Exception("Use a clean test profile");
   File.WriteAllLines(Path.Combine(Core.Data,"settings.ini"),new[]{"Infiresu/ComprClip","False","True","0","22","6","15"});
@@ -51,10 +55,22 @@ class SmokeTest {
    if(list.SelectedItems.Count!=2||!list.SelectedItems.Contains(files[0])||!list.SelectedItems.Contains(files[2]))throw new Exception("Ctrl point selection failed");
    select.Invoke(w,new object[]{files[0],true,false});
    if(list.SelectedItems.Count!=1||!list.SelectedItems.Contains(files[2]))throw new Exception("Ctrl deselection failed");
-   mode.Invoke(w,new object[]{true});select.Invoke(w,new object[]{files[0],false,false});
+   if(Choices(list).Any(x=>x.Visibility==Visibility.Visible))throw new Exception("Checkbox visible outside choice mode");
+   mode.Invoke(w,new object[]{true});list.UpdateLayout();
+   if(!Choices(list).Any(x=>x.Visibility==Visibility.Visible))throw new Exception("Checkboxes not shown in choice mode");
+   select.Invoke(w,new object[]{files[0],false,false});
    if(list.SelectedItems.Count!=2)throw new Exception("Persistent multiselect failed");
    select.Invoke(w,new object[]{files[0],false,false});mode.Invoke(w,new object[]{false});
    if(list.SelectedItems.Count!=1)throw new Exception("Persistent deselection failed");
+   list.UpdateLayout();if(Choices(list).Any(x=>x.Visibility==Visibility.Visible))throw new Exception("Checkboxes did not disappear");
+   var drag=typeof(MainForm).GetMethod("SelectDragRange",flags);
+   drag.Invoke(w,new object[]{files[0],files[1],new Row[]{files[2]}});
+   if(list.SelectedItems.Count!=3)throw new Exception("Ctrl drag did not preserve earlier selection");
+   drag.Invoke(w,new object[]{files[0],files[1],new Row[0]});
+   if(list.SelectedItems.Count!=2||list.SelectedItems.Contains(files[2]))throw new Exception("Plain drag selected wrong range");
+   select.Invoke(w,new object[]{files[2],false,false});
+   Console.WriteLine("Passed: conditional checkboxes and drag range with Ctrl preservation");
+
    busy.SetValue(w,true);active.SetValue(w,files[0].J);
    typeof(MainForm).GetMethod("Buttons",flags).Invoke(w,null);
    if(!(bool)canMutate.Invoke(w,new object[]{files[2].J})||(bool)canMutate.Invoke(w,new object[]{files[0].J}))throw new Exception("Active source protection failed");
@@ -75,7 +91,17 @@ class SmokeTest {
    active.SetValue(w,null);busy.SetValue(w,false);
    var bar=(StackPanel)((Grid)((Grid)w.Content).Children[0]).FindName("WindowButtons");
    if(bar.Children.Count!=4||bar.Children.Cast<Button>().Any(b=>b.Width!=42||b.Height!=36))throw new Exception("Title controls uneven");
-   Ui.SetAppearance(2,"#0078D4");w.UpdateLayout();
+   var estimateQueue=new QueueData();
+   estimateQueue.Jobs.Add(new Job{Id="sample",Codec="HEVC",CQ=22,Preset="p7",Before=1000,After=500,Duration=10,State="Заменён"});
+   estimateQueue.History.Add(CompressionSample.From(estimateQueue.Jobs[0],20,true));
+   estimateQueue.Jobs.Add(new Job{Id="pending",Codec="HEVC",CQ=22,Preset="p7",Before=3000,Duration=15,State="Ожидает",MinSaving=15});
+   var projection=QueueEstimate.Calculate(estimateQueue,true);
+   if(!projection.TimeKnown||!projection.SizeKnown||projection.Seconds!=30||projection.Bytes!=2000||projection.Remaining!=1)throw new Exception("Queue estimate incorrect");
+   estimateQueue.History.Clear();projection=QueueEstimate.Calculate(estimateQueue,true);
+   if(projection.TimeKnown||!projection.SizeKnown||projection.Bytes!=2000)throw new Exception("Old queue estimate fallback incorrect");
+   var wheel=new AccentWheel();wheel.SetColor(Color.FromRgb(64,128,255));var rgb=wheel.SelectedColor;
+   if(rgb.R!=64||rgb.G!=128||rgb.B!=255)throw new Exception("HSV round trip failed");
+   Ui.PreviewAppearance(2,"#0078D4");w.UpdateLayout();
    var light=((SolidColorBrush)w.Background).Color;
    if(light.R<220||Ui.ThemeMode!=2)throw new Exception("Light appearance not applied");
    Ui.SetAppearance(1,"#DA62EE");w.UpdateLayout();
