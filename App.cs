@@ -37,6 +37,50 @@ namespace GameClips {
   SmoothProgress progress;
   DispatcherTimer estimateTimer;
   Stopwatch activeClock;
+  WorkMode performance=WorkMode.Maximum,effectivePerformance=WorkMode.Maximum,attemptMode;
+  bool automaticGaming,performanceWaiting,checkingActivity;
+  string[] games=new string[0];
+  ActivitySample activity=new ActivitySample();
+  DateTime lastGame=DateTime.MinValue;
+  int activityVersion;
+  DispatcherTimer performanceTimer;
+  CancellationTokenSource performanceAttempt;
+  void ApplyPerformance(){
+   bool game=activity.Game||(DateTime.UtcNow-lastGame).TotalSeconds<15;
+   effectivePerformance=PerformancePolicy.Effective(performance,automaticGaming,game);
+   bool waiting=PerformancePolicy.Waiting(effectivePerformance,game,activity.Idle);
+   performanceWaiting=waiting;
+   if(performanceAttempt!=null&&!performanceAttempt.IsCancellationRequested&&(waiting||PerformancePolicy.Rate(effectivePerformance)>0&&PerformancePolicy.SpeedGroup(effectivePerformance)>PerformancePolicy.SpeedGroup(attemptMode))){
+    Core.Log("Смена режима производительности: "+effectivePerformance+"; повтор текущего задания");
+    performanceAttempt.Cancel();
+   }
+   if((waiting||effectivePerformance==WorkMode.Gaming)&&preview!=null)preview.Cancel();
+   var status=Get<TextBlock>("PerformanceStatus");
+   if(status!=null){
+    string label=effectivePerformance==WorkMode.Maximum?"Максимум":effectivePerformance==WorkMode.Balanced?"Баланс":effectivePerformance==WorkMode.Gaming?"Игровой":"Простой";
+    status.Text="Режим: "+label+(waiting?" (ожидание)":automaticGaming&&effectivePerformance==WorkMode.Gaming&&performance!=WorkMode.Gaming?" (авто)":"");
+    status.ToolTip=performanceAttempt!=null&&attemptMode!=effectivePerformance?"Текущий клип продолжает работу в ранее заданном режиме; новый будет применён к следующему клипу.":"Текущий режим нагрузки. Параметры качества не изменяются.";
+   }
+  }
+  async void RefreshPerformance(){
+   if(closingPreviews||checkingActivity)return;
+   if(!automaticGaming&&performance!=WorkMode.IdleOnly){activity=new ActivitySample();lastGame=DateTime.MinValue;ApplyPerformance();return;}
+   checkingActivity=true;int version=activityVersion;var namesSnapshot=games;int previousPid=activity.GamePid;long previousStarted=activity.GameStarted;
+   try{
+    var sample=await Task.Run(()=>GameMonitor.Sample(namesSnapshot,previousPid,previousStarted));
+    if(closingPreviews||version!=activityVersion)return;
+    activity=sample;if(sample.Game)lastGame=DateTime.UtcNow;
+    ApplyPerformance();
+   }catch(Exception e){Core.Log("Режим производительности: "+e.Message);}
+   finally{checkingActivity=false;}
+  }
+  async Task WaitForPerformance(string prefix,CancellationToken ct){
+   while(performanceWaiting){
+    feedback.Text=prefix+"Ожидание простоя Windows (2 минуты без ввода и без игр)";
+    await Task.Delay(500,ct);
+   }
+   ct.ThrowIfCancellationRequested();
+  }
   double activeProgress;
   long activeBytes;
 
@@ -78,7 +122,7 @@ namespace GameClips {
   void Error(string s){MessageBox.Show(this,s,"ComprClip",MessageBoxButton.OK,MessageBoxImage.Warning);}
   void Save(){Core.Save(q);}
   public MainForm(){
-   Title="ComprClip 0.7.1";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
+   Title="ComprClip 0.7.2";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
    SourceInitialized+=(s,e)=>ApplyMinimumSize();LocationChanged+=(s,e)=>ApplyMinimumSize();
    using(var stream=Resource("Main"))root=(Grid)XamlReader.Load(stream);var shell=new Grid();shell.Children.Add(root);Content=shell;
    Get<Image>("Logo").Source=Icon;
@@ -90,7 +134,7 @@ namespace GameClips {
    w.Add(TitleButton("\uE8BB","Закрыть",Close));
    Caption(42,Get<StackPanel>("WindowButtons"));
    grid=Get<DataGrid>("List");feedback=Get<TextBlock>("Status");progress=new SmoothProgress();Get<Border>("ProgressSlot").Child=progress;
-   available=Core.Tools();LoadPrefs();
+   available=Core.Tools();LoadPrefs();ApplyPerformance();
    foreach(var j in q.Jobs){
     if(j.State=="Обработка")j.State="Ожидает";
     if(j.State=="Замена"){j.State="Проверить замену";j.Note="Проверьте "+j.Backup+" и "+j.Target;}
@@ -181,7 +225,10 @@ namespace GameClips {
    previewTimer.Tick+=(s,e)=>Previews();
    Loaded+=(s,e)=>{Smooth();Render();previewTimer.Start();Previews();if(auto)CheckRelease(true);};
    estimateTimer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};estimateTimer.Tick+=(s,e)=>{if(filterRefresh&&dragStart==null){filterRefresh=false;Render();}else RefreshEstimate();};
-   Loaded+=(s,e)=>estimateTimer.Start();Closed+=(s,e)=>{closingPreviews=true;previewTimer.Stop();estimateTimer.Stop();FinishDragSelection();};
+   performanceTimer=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromSeconds(2)};
+   performanceTimer.Tick+=(s,e)=>RefreshPerformance();
+   Loaded+=(s,e)=>{estimateTimer.Start();performanceTimer.Start();RefreshPerformance();};
+   Closed+=(s,e)=>{closingPreviews=true;previewTimer.Stop();estimateTimer.Stop();performanceTimer.Stop();FinishDragSelection();};
    Closing+=(s,e)=>{if(busy){e.Cancel=true;cancel.Cancel();feedback.Text="Остановка… После завершения закройте окно.";return;}closingPreviews=true;previewTimer.Stop();if(preview!=null)preview.Cancel();SaveColumnLayout();try{Save();}catch(Exception ex){Error(ex.Message);}};
    feedback.Text=available?"Выберите клипы или папку. Для нескольких клипов используйте Ctrl или Shift.":"Не найдены FFmpeg и FFprobe. Переустановите программу.";
   }
@@ -401,7 +448,7 @@ namespace GameClips {
   void Stats(){
    Get<TextBlock>("Summary").Text=string.Format("{0} клипов    •    Ожидают   {1}    •    К освобождению   {2}    •    Освобождено   {3}    •    Ошибки   {4}",q.Jobs.Count,q.Jobs.Count(j=>j.State=="Ожидает"),Savings("Готов"),Savings("Заменён"),q.Jobs.Count(j=>j.State=="Ошибка"||j.State=="Проверить замену"));
   }
-  QueueEstimate CurrentEstimate(){return QueueEstimate.Calculate(q,Core.Fast,activeJob,activeProgress,activeClock==null?0:activeClock.Elapsed.TotalSeconds,activeBytes);}
+  QueueEstimate CurrentEstimate(){return QueueEstimate.Calculate(q,Core.Fast,activeJob,activeProgress,activeClock==null?0:activeClock.Elapsed.TotalSeconds,activeBytes,PerformancePolicy.SpeedGroup(effectivePerformance),performanceAttempt==null?PerformancePolicy.SpeedGroup(effectivePerformance):PerformancePolicy.SpeedGroup(attemptMode));}
   void RefreshEstimate(){
    var estimate=CurrentEstimate();
    if(tree!=null)foreach(var row in tree.SelectMany(r=>r.Walk(true)))row.SetEstimate(estimate.TimeByJob);
@@ -523,7 +570,7 @@ namespace GameClips {
    }finally{cacheClearing=false;}
   }
   async void Previews(){
-   if(closingPreviews||scanning||downloading||previewTask!=null||cacheSweepTask!=null||cachePaused||cacheClearing||tree==null)return;
+   if(closingPreviews||performanceWaiting||effectivePerformance==WorkMode.Gaming||scanning||downloading||previewTask!=null||cacheSweepTask!=null||cachePaused||cacheClearing||tree==null)return;
    if(cacheSweepPending){await SweepCache();return;}
    if(!available)return;
    // Re-evaluate the viewport for every image, including while encoding.
@@ -571,6 +618,7 @@ namespace GameClips {
      ct.ThrowIfCancellationRequested();i++;
      if(!q.Jobs.Contains(j))continue;
      string prefix=i+" / "+jobs.Count+"   •   "+Path.GetFileName(j.Source)+"   •   ";
+     await WaitForPerformance(prefix,ct);
      // A preview or deletion confirmation reserves the source before any destructive operation.
      while(watching==j||deleteLocks.Contains(j)){feedback.Text=prefix+"Ожидаем закрытия просмотра или подтверждения";await Task.Delay(150,ct);}
      if(!q.Jobs.Contains(j)||!(ready?j.State=="Готов"&&!j.Test:replace?Batch(j):Eligible(j)))continue;
@@ -578,23 +626,38 @@ namespace GameClips {
      try{
       await ReleaseThumbnail(j);ct.ThrowIfCancellationRequested();
       if(j.State!="Готов"){
-       bool fast=Core.Fast;activeClock=Stopwatch.StartNew();j.State="Обработка";Save();UpdateRow(j);
-       var report=new Progress<Tuple<string,double>>(x=>{if(activeJob==j){feedback.Text=prefix+x.Item1;activeProgress=x.Item2;progress.Set(x.Item2);}});
-       await Task.Run(()=>Core.ProcessJob(j,ct,(s,p)=>((IProgress<Tuple<string,double>>)report).Report(Tuple.Create(s,p)),fast));
-       activeClock.Stop();
-       if(j.State=="Готов"&&j.Before>0&&j.After>0){
-        if(q.History==null)q.History=new List<CompressionSample>();
-        q.History.Add(CompressionSample.From(j,activeClock.Elapsed.TotalSeconds,fast));
-        var group=q.History.Where(h=>(h.Engine??"nvenc")== (j.Engine??"nvenc")).ToList();foreach(var old in group.Take(group.Count-150))q.History.Remove(old);
+       while(true){
+        await WaitForPerformance(prefix,ct);
+        bool fast=Core.Fast;var workMode=effectivePerformance;attemptMode=workMode;
+        using(var attempt=CancellationTokenSource.CreateLinkedTokenSource(ct)){
+         performanceAttempt=attempt;activeClock=Stopwatch.StartNew();activeProgress=0;progress.Set(0,true);
+         j.State="Обработка";Save();UpdateRow(j);
+         var report=new Progress<Tuple<string,double>>(x=>{if(activeJob==j&&performanceAttempt==attempt){feedback.Text=prefix+x.Item1;activeProgress=x.Item2;progress.Set(x.Item2);}});
+         try{
+          await Task.Run(()=>{using(PerformancePolicy.Enter(workMode))Core.ProcessJob(j,attempt.Token,(s,p)=>((IProgress<Tuple<string,double>>)report).Report(Tuple.Create(s,p)),fast);});
+          activeClock.Stop();
+          if(j.State=="Готов"&&j.Before>0&&j.After>0){
+           if(q.History==null)q.History=new List<CompressionSample>();
+           int groupId=PerformancePolicy.SpeedGroup(workMode);
+           q.History.Add(CompressionSample.From(j,activeClock.Elapsed.TotalSeconds,fast,groupId));
+           var group=q.History.Where(h=>(h.Engine??"nvenc")== (j.Engine??"nvenc")&&h.Performance==groupId).ToList();foreach(var old in group.Take(group.Count-150))q.History.Remove(old);
+          }
+          Save();UpdateRow(j);break;
+         }catch(OperationCanceledException){
+          if(ct.IsCancellationRequested)throw;
+          feedback.Text=prefix+"Смена режима — повтор текущего клипа";
+          activeProgress=0;progress.Set(0,true);Save();UpdateRow(j);
+         }finally{performanceAttempt=null;activeClock=null;ApplyPerformance();RefreshEstimate();}
+        }
        }
-       activeClock=null;RefreshEstimate();
-       Save();UpdateRow(j);
       }
       if(replace&&j.State=="Готов"){
        feedback.Text=prefix+"Проверка и замена";
        while(watching==j){feedback.Text=prefix+"Закройте просмотр для замены";await Task.Delay(150,ct);}
+       await WaitForPerformance(prefix,ct);
+       while(watching==j){feedback.Text=prefix+"Закройте просмотр для замены";await Task.Delay(150,ct);await WaitForPerformance(prefix,ct);}
        string oldKey=ThumbnailCache.TryKey(Row.Current(j));string loadedKey;pictureKeys.TryGetValue(j,out loadedKey);
-       replacing=j;try{await Task.Run(()=>Core.ReplaceOriginal(j,ct,()=>Dispatcher.Invoke(new Action(Save))));}
+       replacing=j;var replaceMode=effectivePerformance;try{await Task.Run(()=>{using(PerformancePolicy.Enter(replaceMode))Core.ReplaceOriginal(j,ct,()=>Dispatcher.Invoke(new Action(Save)));});}
        finally{replacing=null;}if(j.State=="Заменён"){ForgetPicture(j);ThumbnailCache.DeleteKey(oldKey);if(loadedKey!=oldKey)ThumbnailCache.DeleteKey(loadedKey);}UpdateRow(j);
       }
      }finally{activeJob=null;activeClock=null;activeProgress=0;activeBytes=0;Buttons();RefreshEstimate();}

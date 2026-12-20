@@ -10,6 +10,15 @@ class PlaybackTest{
   while(DateTime.UtcNow<until){if(ready())return;Thread.Sleep(100);}
   throw new Exception(message);
  }
+ static void TestPacing(System.Collections.Generic.List<string> command){
+  foreach(WorkMode m in Enum.GetValues(typeof(WorkMode))){
+   var result=PerformancePolicy.PaceArgs(command,m);
+   int pos=result.IndexOf("-readrate");
+   if(PerformancePolicy.Rate(m)>0){Require(pos>=0&&result[pos+1]==PerformancePolicy.Rate(m).ToString()&&result[pos+2]=="-i","Incorrect input pacing");result.RemoveRange(pos,2);}
+   else Require(pos<0,"Unlimited mode throttled");
+   Require(result.SequenceEqual(command),"Quality flags changed with performance mode");
+  }
+ }
  [STAThread] static void Main(string[] args){
   Core.Tools();
   var ct=CancellationToken.None;
@@ -22,9 +31,25 @@ class PlaybackTest{
    job.Engine=engine;job.Codec=format;job.Preset=engine=="amf"?"quality":"veryslow";
    var cmd=Core.EncodeArgs(job,media,"test.mp4");
    Require(cmd.Contains(format.ToLowerInvariant()+"_"+engine)&&cmd.Contains(engine=="amf"?"-qp_i":"-global_quality")&&!cmd.Contains("-multipass")&&!cmd.Contains("-cq"),"Wrong engine flags");
+   TestPacing(cmd);
    var help=Core.Run(Core.FFmpeg,new[]{"-hide_banner","-h","encoder="+format.ToLowerInvariant()+"_"+engine},ct);
    Require(help.Contains("-preset")&&(engine!="amf"||help.Contains("-qp_i")),"Missing encoder options for "+engine+format);
   }
+  TestPacing(legacy);
+  Require(PerformancePolicy.Effective(WorkMode.Maximum,true,true)==WorkMode.Gaming&&PerformancePolicy.Effective(WorkMode.Balanced,true,false)==WorkMode.Balanced&&PerformancePolicy.Effective(WorkMode.IdleOnly,true,true)==WorkMode.IdleOnly,"Automatic mode selection");
+  Require(PerformancePolicy.Waiting(WorkMode.IdleOnly,false,119999)&&!PerformancePolicy.Waiting(WorkMode.IdleOnly,false,120000)&&PerformancePolicy.Waiting(WorkMode.IdleOnly,true,999999)&&!PerformancePolicy.Waiting(WorkMode.Gaming,true,0),"Idle policy");
+  Require(PerformancePolicy.GameNames("Game.exe;game; second.exe").SequenceEqual(new[]{"Game","second"}),"Executable parsing");
+  // Exercise actual FFmpeg file pacing without GPU hardware.
+  var paceCmd=new[]{"-nostdin","-v","error","-i",args[0],"-t","1.5","-map","0:v:0","-f","framemd5","-"};
+  string unpaced=Core.Run(Core.FFmpeg,paceCmd,ct);
+  var clock=System.Diagnostics.Stopwatch.StartNew();
+  string paced=Core.Run(Core.FFmpeg,PerformancePolicy.PaceArgs(paceCmd,WorkMode.Gaming),ct);
+  Require(unpaced==paced&&clock.Elapsed.TotalSeconds>=1.0,"Pacing lost frames or did not limit reading");
+  using(var cancellation=new CancellationTokenSource(250)){
+   bool interrupted=false;try{using(PerformancePolicy.Enter(WorkMode.Gaming))Core.Run(Core.FFmpeg,PerformancePolicy.PaceArgs(paceCmd,WorkMode.Gaming),cancellation.Token);}catch(OperationCanceledException){interrupted=true;}
+   Require(interrupted&&PerformancePolicy.Current==WorkMode.Maximum,"Paced process cancellation and scope cleanup");
+  }
+  Console.WriteLine("Passed: performance policy, argument integrity, real FFmpeg pacing and cancellation");
   Console.WriteLine("Passed: NVENC compatibility and FFmpeg AMF/QSV options");
   string thumbFile="thumb-fixture.mp4";
   File.Copy(args[0],thumbFile);

@@ -121,6 +121,11 @@ class SmokeTest {
    estimateQueue.Jobs.Add(new Job{Id="pending",Codec="HEVC",CQ=22,Preset="p7",Before=3000,Duration=15,State="Ожидает",MinSaving=15});
    var projection=QueueEstimate.Calculate(estimateQueue,true);
    if(!projection.TimeKnown||!projection.SizeKnown||projection.Seconds!=30||projection.Bytes!=2000||projection.OriginalBytes!=4000||projection.TimeByJob[estimateQueue.Jobs[1]]!=30||projection.Remaining!=1)throw new Exception("Queue estimate incorrect");
+   var gamingSample=CompressionSample.From(estimateQueue.Jobs[0],40,true,2);
+   estimateQueue.History.Add(gamingSample);
+   var gaming=QueueEstimate.Calculate(estimateQueue,true,null,0,0,0,2);
+   if(!gaming.TimeKnown||gaming.Seconds!=60||gaming.Bytes!=projection.Bytes||QueueEstimate.Calculate(estimateQueue,true).Seconds!=30)throw new Exception("Performance mode timing polluted legacy statistics");
+   estimateQueue.History.Remove(gamingSample);
    estimateQueue.Jobs[1].Engine="amf";
    if(QueueEstimate.Calculate(estimateQueue,true).TimeKnown)throw new Exception("Mixed encoder statistics");
    estimateQueue.Jobs[1].Engine=null;

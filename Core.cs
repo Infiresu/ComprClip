@@ -24,11 +24,11 @@ namespace GameClips {
  public class CompressionSample {
   public string Engine{get;set;}
   public string Id{get;set;} public string Codec{get;set;} public string Preset{get;set;}
-  public int CQ{get;set;} public bool Fast{get;set;}
+  public int CQ{get;set;} public bool Fast{get;set;} public int Performance{get;set;}
   public long Before{get;set;} public long After{get;set;}
   public double Duration{get;set;} public double Seconds{get;set;}
-  public static CompressionSample From(Job j,double seconds,bool fast){
-   return new CompressionSample{Engine=j.Engine,Id=j.Id,Codec=j.Codec,Preset=j.Preset,CQ=j.CQ,Fast=fast,Before=j.Before,After=j.After,Duration=j.Duration,Seconds=seconds};
+  public static CompressionSample From(Job j,double seconds,bool fast,int performance=0){
+   return new CompressionSample{Engine=j.Engine,Id=j.Id,Codec=j.Codec,Preset=j.Preset,CQ=j.CQ,Fast=fast,Performance=performance,Before=j.Before,After=j.After,Duration=j.Duration,Seconds=seconds};
   }
  }
  public class QueueData { public List<string> Roots {get;set;} public List<Job> Jobs {get;set;}
@@ -89,7 +89,7 @@ namespace GameClips {
    var quality=same.Where(x=>x.CQ==j.CQ).ToList();
    return exact.Count>0?exact:quality.Count>0?quality:same;
   }
-  public static QueueEstimate Calculate(QueueData q,bool fast,Job active=null,double progress=0,double elapsed=0,long activeBytes=0){
+  public static QueueEstimate Calculate(QueueData q,bool fast,Job active=null,double progress=0,double elapsed=0,long activeBytes=0,int performance=0,int activePerformance=-1){
    var result=new QueueEstimate();
    var history=(q.History??new List<CompressionSample>()).Where(x=>x!=null&&x.Before>0&&x.After>0).ToList();
    // Earlier versions stored verified sizes but not wall-clock seconds.
@@ -112,11 +112,17 @@ namespace GameClips {
      double ratio=ratios.Sum(x=>(double)x.After)/ratios.Sum(x=>(double)x.Before);
      result.Bytes+=before*(ratio<=1-j.MinSaving/100.0?Math.Min(1,ratio):1);
     }
-    List<CompressionSample> samples;if(!timingCache.TryGetValue(key,out samples))timingCache[key]=samples=Comparable(timing,j,fast);
+    int speed=j==active&&activePerformance>=0?activePerformance:performance;
+    string timeKey=key+"|"+speed;
+    List<CompressionSample> samples;if(!timingCache.TryGetValue(timeKey,out samples))timingCache[timeKey]=samples=Comparable(timing.Where(x=>x.Performance==speed),j,fast);
+    bool fallback=speed>0&&samples.Count==0;
+    if(fallback)samples=Comparable(timing.Where(x=>x.Performance==0),j,fast);
     double seconds=-1;
     var durationSamples=samples.Where(x=>x.Duration>0).ToList();
     if(j.Duration>0&&durationSamples.Count>0)seconds=j.Duration*durationSamples.Sum(x=>x.Seconds)/durationSamples.Sum(x=>x.Duration);
     else if(before>0&&samples.Count>0)seconds=before*samples.Sum(x=>x.Seconds)/samples.Sum(x=>(double)x.Before);
+    if(fallback&&j.Duration>0&&seconds>=0)seconds=Math.Max(seconds,2*j.Duration/(speed==1?2:1));
+    else if(fallback)seconds=-1;
     if(j==active){
      double fraction=Math.Max(0,Math.Min(1,progress/100));
      if(fraction>=.1&&elapsed>=3){
@@ -181,7 +187,7 @@ namespace GameClips {
     p.OutputDataReceived+=(s,e)=>{if(e.Data!=null){lock(stdout){stdout.AppendLine(e.Data);}if(progress!=null)progress(e.Data);}};
     p.ErrorDataReceived+=(s,e)=>{if(e.Data!=null){lock(stderr){if(stderr.Length<1000000)stderr.AppendLine(e.Data);}}};
     if(!p.Start())throw new IOException("Не удалось запустить "+exe);
-    p.BeginOutputReadLine();p.BeginErrorReadLine();
+    PerformancePolicy.ApplyPriority(p);p.BeginOutputReadLine();p.BeginErrorReadLine();
     using(cancel.Register(()=>{try{if(!p.HasExited)p.Kill();}catch{}})){p.WaitForExit();p.WaitForExit();}
     cancel.ThrowIfCancellationRequested();
     if(stderr.Length>0&&logCommand)Log(stderr.ToString().Trim());
@@ -334,7 +340,7 @@ namespace GameClips {
     int encoded=0,decoded=0;
     string ah=AudioHash(j.Source,m,c);
     status("Кодирование "+(j.Engine??"nvenc")+" "+j.Codec+" "+Metric(j)+" "+j.CQ,5);ownPartial=true;
-    var args=EncodeArgs(j,m,partial,fastOverride);
+    var args=PerformancePolicy.PaceArgs(EncodeArgs(j,m,partial,fastOverride),PerformancePolicy.Current);
     Action<string> report=line=>{
      if(line.StartsWith("frame="))int.TryParse(line.Substring(6).Trim(),out encoded);
      if(line.StartsWith("out_time_us=")){double t=Num(line.Substring(12))/1000000;status("Кодирование "+(j.Engine??"nvenc")+" "+j.Codec+" "+Metric(j)+" "+j.CQ,5+Math.Max(0,Math.Min(75,t/m.Duration*75)));}
@@ -352,7 +358,7 @@ namespace GameClips {
     if(encoded<=0||encoded!=Num(expected))throw new IOException("Число кадров после кодирования отличается от исходника");
     m.Video["nb_read_frames"]=encoded.ToString();
     status("Проверка всех кадров",80);var n=Probe(partial,c);
-    Run(FFmpeg,new[]{"-hide_banner","-v","error","-xerror","-err_detect","explode","-nostdin","-i",partial,"-map","0:v","-map","0:a?","-fps_mode","passthrough","-progress","pipe:1","-nostats","-f","null","-"},c,line=>{
+    Run(FFmpeg,PerformancePolicy.PaceArgs(new[]{"-hide_banner","-v","error","-xerror","-err_detect","explode","-nostdin","-i",partial,"-map","0:v","-map","0:a?","-fps_mode","passthrough","-progress","pipe:1","-nostats","-f","null","-"},PerformancePolicy.Current),c,line=>{
      if(line.StartsWith("frame=")){int.TryParse(line.Substring(6).Trim(),out decoded);status("Проверка всех кадров",80+Math.Min(12,12.0*decoded/Math.Max(1,encoded)));}
     });
     n.Video["nb_read_frames"]=decoded.ToString();Validate(m,n,j.Codec);

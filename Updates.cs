@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
-[assembly:System.Reflection.AssemblyVersion("0.7.1.0")]
+[assembly:System.Reflection.AssemblyVersion("0.7.2.0")]
 namespace GameClips {
  public partial class MainForm {
   const string DefaultRepository = "Infiresu/ComprClip";
@@ -28,12 +28,16 @@ namespace GameClips {
    if(int.TryParse(a[4],out v)&&v>=1&&v<=35)cq=v;
    if(int.TryParse(a[5],out v)&&v>=0&&v<=6)preset=v;
    if(int.TryParse(a[6],out v)&&v>=15&&v<=95)min=v;
-   if(a.Length==12){
+   if(a.Length>=12){
     int n;if(int.TryParse(a[7],out n)&&n>=0&&n<=3)mode=n;
     for(int i=1;i<=2;i++){
      if(int.TryParse(a[6+i*2],out n)&&n>=0&&n<options[i].Length)presets[i]=n;
      if(int.TryParse(a[7+i*2],out n)&&n>=1&&n<=35)levels[i]=n;
     }
+   }
+   if(a.Length>=15){
+    if(int.TryParse(a[12],out v)&&v>=0&&v<=3)performance=(WorkMode)v;
+    automaticGaming=a[13]=="True";games=PerformancePolicy.GameNames(a[14]);
    }
   }
   int mode,detected;
@@ -137,6 +141,29 @@ namespace GameClips {
    refreshProfile=()=>{DropLabel(profileButton,names[profileIndex]+"   •   "+options[profileIndex][ps[profileIndex]]);quality.Value=qs[profileIndex];showQuality();fast.Visibility=profileIndex==0?Visibility.Visible:Visibility.Collapsed;};
    refreshProfile();
    var apply=check("Применить к выделенным ожидающим клипам",false);
+   section("Производительность");
+   int performanceChoice=(int)performance;
+   string[] descriptions={
+    "Без ограничения скорости. Используются текущие параметры качества.",
+    "До 2× скорости видео, низкий приоритет фоновой обработки.",
+    "До 1× скорости видео, минимальный приоритет и пауза создания миниатюр.",
+    "Сжатие только после 2 минут без ввода. При игре или активности текущий клип приостанавливается и позже начинается заново."
+   };
+   var performanceHint=new TextBlock{Text=descriptions[performanceChoice],TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,4)};
+   performanceHint.SetResourceReference(TextBlock.ForegroundProperty,"muted");
+   select("Режим",PerformancePolicy.Names,performanceChoice,x=>{performanceChoice=x;performanceHint.Text=descriptions[x];});
+   panel.Children.Add(performanceHint);
+   var gameAuto=check("Автоматически включать игровой режим",automaticGaming);
+   var gameHint=new TextBlock{Text="Полноэкранные игры и игры Steam/Epic на переднем плане распознаются автоматически. Для надёжного обнаружения оконных игр добавьте их EXE. Режим простоя учитывает игры независимо от галочки.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,6)};
+   gameHint.SetResourceReference(TextBlock.ForegroundProperty,"muted");panel.Children.Add(gameHint);
+   var gameList=new TextBox{Text=String.Join("; ",games),AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=46,MaxHeight=100,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(8),Margin=new Thickness(0,3,0,6),ToolTip="Имена процессов через точку с запятой (например FortniteClient-Win64-Shipping.exe)"};
+   gameList.SetResourceReference(TextBox.ForegroundProperty,"fg");gameList.SetResourceReference(TextBox.BackgroundProperty,"button");gameList.SetResourceReference(TextBox.BorderBrushProperty,"line");
+   panel.Children.Add(new TextBlock{Text="Дополнительные игры (.exe)",Margin=new Thickness(0,4,0,2)});
+   panel.Children.Add(gameList);
+   panel.Children.Add(d.Btn("Добавить EXE игры…",()=>{
+    var picker=new Microsoft.Win32.OpenFileDialog{Filter="Исполняемые файлы (*.exe)|*.exe",Multiselect=true};
+    if(picker.ShowDialog(this)==true)gameList.Text=String.Join("; ",PerformancePolicy.GameNames(gameList.Text+";"+String.Join(";",picker.FileNames)));
+   }));
    var cacheRow=new DockPanel{Margin=new Thickness(0,14,0,0)};
    var clearCache=d.Btn("Очистить кэш миниатюр",()=>{});clearCache.Margin=new Thickness(0);DockPanel.SetDock(clearCache,Dock.Right);cacheRow.Children.Add(clearCache);
    var cacheSize=new TextBlock{Text="Кэш миниатюр: …",VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,8,0)};cacheRow.Children.Add(cacheSize);panel.Children.Add(cacheRow);
@@ -164,7 +191,10 @@ namespace GameClips {
     try{
      persistAppearance();
      mode=engineChoice;presets=ps;levels=qs;codec=c;preset=ps[0];cq=qs[0];min=(int)saving.Value;auto=updates.IsChecked==true;Core.Fast=fast.IsChecked==true;
-     File.WriteAllLines(prefs,new[]{repo,auto.ToString(),Core.Fast.ToString(),codec.ToString(),cq.ToString(),preset.ToString(),min.ToString(),mode.ToString(),ps[1].ToString(),qs[1].ToString(),ps[2].ToString(),qs[2].ToString()});
+     performance=(WorkMode)performanceChoice;automaticGaming=gameAuto.IsChecked==true;games=PerformancePolicy.GameNames(gameList.Text);activityVersion++;
+     if(!automaticGaming&&performance!=WorkMode.IdleOnly){activity=new ActivitySample();lastGame=DateTime.MinValue;}else if(performance==WorkMode.IdleOnly)activity.Idle=0;
+     File.WriteAllLines(prefs,new[]{repo,auto.ToString(),Core.Fast.ToString(),codec.ToString(),cq.ToString(),preset.ToString(),min.ToString(),mode.ToString(),ps[1].ToString(),qs[1].ToString(),ps[2].ToString(),qs[2].ToString(),((int)performance).ToString(),automaticGaming.ToString(),String.Join(";",games)});
+     ApplyPerformance();RefreshPerformance();
      if(apply.IsChecked==true){
       var targets=Files();panel.IsEnabled=false;Job profile;
       try{profile=await ResolveProfile(CancellationToken.None);}finally{panel.IsEnabled=true;}
@@ -197,7 +227,7 @@ namespace GameClips {
     if(!busy)feedback.Text="Проверяю GitHub Releases…";
     ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
     using(var web=new WebClient()){
-     web.Headers["User-Agent"]="ComprClip/0.7.1";
+     web.Headers["User-Agent"]="ComprClip/0.7.2";
      var json=await web.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/"+source+"/releases/latest"));
      if(!IsVisible||busy||playingPreview)return;
      var release=Core.Dict(new JavaScriptSerializer().DeserializeObject(json));
@@ -214,7 +244,7 @@ namespace GameClips {
      if(busy||playingPreview)return;downloading=true;Buttons();progress.Set(0,true);
      file=Path.Combine(Path.GetTempPath(),"ComprClip-"+Guid.NewGuid().ToString("N")+".exe");
      web.DownloadProgressChanged+=(s,e)=>{if(IsVisible&&downloading){feedback.Text="Загрузка "+e.ProgressPercentage+"%";progress.Set(e.ProgressPercentage*.95);}};
-     web.Headers["User-Agent"]="ComprClip/0.7.1";
+     web.Headers["User-Agent"]="ComprClip/0.7.2";
      await web.DownloadFileTaskAsync(new Uri("https://github.com/"+source+"/releases/download/"+Uri.EscapeDataString(tag)+"/ComprClip-Setup.exe"),file);
      feedback.Text="Проверка загруженного обновления…";progress.Set(97);
      string hash=await Task.Run(()=>Core.Hash(file,CancellationToken.None));
