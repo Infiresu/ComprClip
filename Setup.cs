@@ -9,7 +9,7 @@ using System.Windows.Controls;
 using System.Threading.Tasks;
 using System.Threading;
 using Microsoft.Win32;
-[assembly:AssemblyVersion("0.6.2.0")]
+[assembly:AssemblyVersion("0.6.3.0")]
 class Setup:Ui {
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","ComprClip");
  static string app=Path.Combine(root,"app");
@@ -25,7 +25,8 @@ class Setup:Ui {
  }
  bool running;
  Setup(string[] args){
-  Width=535;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;Title="ComprClip 0.6.2";
+  bool updating=args.Length==2&&args[0]=="/update";
+  Width=535;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;Title="ComprClip 0.6.3";
   var panel=new StackPanel{Margin=new Thickness(34,16,34,34)};Content=panel;
   var head=new DockPanel{Background=Paint("Transparent"),Height=76};panel.Children.Add(head);
   var close=Btn("✕",Close);close.VerticalAlignment=VerticalAlignment.Top;close.Margin=new Thickness(0);
@@ -38,71 +39,69 @@ class Setup:Ui {
   string label="Удалить";
   message.Text="Удалить ComprClip? Клипы, очередь, настройки и системные кодеки сохранятся.";
 #else
-  string label="Установить";
-  message.Text="Версия 0.6.2    /    Windows x64    /    NVIDIA NVENC\n\nFFmpeg и видеоплеер входят в комплект. Ярлык появится в меню «Пуск».\n"+app;
+  string label=updating?"Обновить":"Установить";
+  message.Text="Версия 0.6.3    /    Windows x64    /    NVIDIA NVENC\n\nFFmpeg и видеоплеер входят в комплект. Ярлык появится в меню «Пуск».\n"+app;
   var launch=new CheckBox{Content="Запустить после установки",IsChecked=true,Margin=new Thickness(0,0,0,13)};
   var store=new CheckBox{Content="Открыть HEVC в Microsoft Store для системного плеера"};
-  launch.SetResourceReference(CheckBox.ForegroundProperty,"fg");store.SetResourceReference(CheckBox.ForegroundProperty,"fg");panel.Children.Add(launch);panel.Children.Add(store);
+  launch.SetResourceReference(CheckBox.ForegroundProperty,"fg");store.SetResourceReference(CheckBox.ForegroundProperty,"fg");if(!updating){panel.Children.Add(launch);panel.Children.Add(store);}else message.Text="Обновление ComprClip до версии 0.6.3.\nОчередь, клипы и настройки сохранятся.";
 #endif
-  var track=new Border{CornerRadius=new CornerRadius(3),Height=5,Margin=new Thickness(0,22,0,22)};
-  var pulse=new Border{Width=0,HorizontalAlignment=HorizontalAlignment.Left,CornerRadius=new CornerRadius(3)};track.SetResourceReference(Border.BackgroundProperty,"line");pulse.SetResourceReference(Border.BackgroundProperty,"gold");track.Child=pulse;panel.Children.Add(track);
+  var track=new SmoothProgress{Margin=new Thickness(0,22,0,22)};panel.Children.Add(track);
   var actions=new StackPanel{Orientation=Orientation.Horizontal};panel.Children.Add(actions);
   var go=Btn(label,()=>{},true);var back=Btn("Отмена",Close);actions.Children.Add(go);actions.Children.Add(back);
   Closing+=(s,e)=>e.Cancel=running;
   go.Click+=async(s,e)=>{
    if(running)return;running=true;actions.IsEnabled=false;close.IsEnabled=false;
-   var anim=new System.Windows.Media.Animation.DoubleAnimation(0,track.ActualWidth,TimeSpan.FromSeconds(1.2)){AutoReverse=true,RepeatBehavior=System.Windows.Media.Animation.RepeatBehavior.Forever};
-   pulse.BeginAnimation(WidthProperty,anim);
+   track.Set(0,true);
    try{
 #if REMOVE
     message.Text="Удаление ComprClip…";
 #else
-    launch.IsEnabled=store.IsEnabled=false;message.Text="Устанавливаем ComprClip и FFmpeg…";
+    launch.IsEnabled=store.IsEnabled=false;message.Text=updating?"Обновляем ComprClip…":"Устанавливаем ComprClip и FFmpeg…";
 #endif
-    await Task.Run(()=>Install(args,text=>Dispatcher.BeginInvoke(new Action(()=>message.Text=text))));
-    pulse.BeginAnimation(WidthProperty,null);pulse.Width=track.ActualWidth;message.Text="Готово";
+    await Task.Run(()=>Install(args,text=>Dispatcher.BeginInvoke(new Action(()=>message.Text=text)),value=>Dispatcher.BeginInvoke(new Action(()=>track.Set(value)))));
+    track.Set(100);message.Text="Готово";
     await Task.Delay(480);
 #if !REMOVE
-    if(launch.IsChecked==true)Process.Start(new ProcessStartInfo(Path.Combine(app,"ComprClip.exe")){WorkingDirectory=Path.GetTempPath()});
-    if(store.IsChecked==true)try{Process.Start(new ProcessStartInfo("https://apps.microsoft.com/detail/9nmzlz57r3t7"){UseShellExecute=true});}catch(Exception ex){InstallFiles.Log(ex.ToString());}
+    if(updating||launch.IsChecked==true)Process.Start(new ProcessStartInfo(Path.Combine(app,"ComprClip.exe")){WorkingDirectory=Path.GetTempPath()});
+    if(!updating&&store.IsChecked==true)try{Process.Start(new ProcessStartInfo("https://apps.microsoft.com/detail/9nmzlz57r3t7"){UseShellExecute=true});}catch(Exception ex){InstallFiles.Log(ex.ToString());}
 #endif
     running=false;Close();
    }catch(Exception ex){
-    InstallFiles.Log(ex.ToString());running=false;pulse.BeginAnimation(WidthProperty,null);pulse.Width=0;
+    InstallFiles.Log(ex.ToString());running=false;track.Set(0,true);
     message.Text=ex.Message;actions.IsEnabled=true;close.IsEnabled=true;go.Content="Повторить";back.Content="Закрыть";
 #if !REMOVE
     launch.IsEnabled=store.IsEnabled=true;
 #endif
    }
   };
-  if(args.Length==2&&args[0]=="/update")ContentRendered+=(s,e)=>go.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  if(updating)ContentRendered+=(s,e)=>go.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
  }
- static void Install(string[] args,Action<string> status){
-   InstallFiles.WaitForParent(args,status);
+ static void Install(string[] args,Action<string> status,Action<double> progress){
+   progress(2);InstallFiles.WaitForParent(args,status);
    using(var guard=new Mutex(false,@"Local\ComprClip")){
     status("Ожидаем закрытия программы…");
     bool acquired;
     try{acquired=guard.WaitOne(30000);}catch(AbandonedMutexException){acquired=true;}
     if(!acquired)throw new IOException("Закройте ComprClip и нажмите «Повторить».");
     try{
-    InstallFiles.WaitForWorkers(app,status);
+    InstallFiles.WaitForWorkers(app,status);progress(5);
 #if REMOVE
     if(File.Exists(link))File.Delete(link);
     Registry.CurrentUser.DeleteSubKeyTree(key,false);
     if(File.Exists(Path.Combine(app,"installed.txt")))InstallFiles.RemoveTracked(app,Assembly.GetExecutingAssembly().Location);
     Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"cmd.exe"),"/d /c timeout /t 2 /nobreak >nul & del /q Uninstall.exe installed.txt & rd bin fonts & cd .. & rd app"){WorkingDirectory=app,UseShellExecute=false,CreateNoWindow=true});
-    return;
+    progress(100);return;
 #else
-    using(var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))InstallFiles.Replace(app,data,status);
+    using(var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))InstallFiles.Replace(app,data,status,progress:progress);
     string exe=Path.Combine(app,"ComprClip.exe");
     using(var reg=Registry.CurrentUser.CreateSubKey(key)){
-     reg.SetValue("DisplayName","ComprClip");reg.SetValue("DisplayVersion","0.6.2");
+     reg.SetValue("DisplayName","ComprClip");reg.SetValue("DisplayVersion","0.6.3");
      reg.SetValue("DisplayIcon",exe);reg.SetValue("InstallLocation",app);
      reg.SetValue("UninstallString","\""+Path.Combine(app,"Uninstall.exe")+"\"");
     }
     Directory.CreateDirectory(Path.GetDirectoryName(link));
     dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-    dynamic shortcut=shell.CreateShortcut(link);shortcut.TargetPath=exe;shortcut.WorkingDirectory=app;shortcut.IconLocation=exe+",0";shortcut.Save();
+    dynamic shortcut=shell.CreateShortcut(link);shortcut.TargetPath=exe;shortcut.WorkingDirectory=app;shortcut.IconLocation=exe+",0";shortcut.Save();progress(100);
 #endif
     }finally{guard.ReleaseMutex();}
    }

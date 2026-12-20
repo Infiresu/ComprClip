@@ -14,8 +14,11 @@ class PlaybackTest{
   var crop=new CropViewport();
   crop.ZoomAt(2.5,.8,.2);
   Require(Math.Abs(crop.X+.8/crop.Zoom-.8)<.00001&&Math.Abs(crop.Y+.2/crop.Zoom-.2)<.00001,"Cursor anchor moved");
+  var bounds=crop.SurfaceBounds(1000,600);
+  Require(bounds.Width==2500&&bounds.Height==1500&&Math.Abs((800-bounds.X)/(double)bounds.Width-.8)<.001&&Math.Abs((120-bounds.Y)/(double)bounds.Height-.2)<.001,"Scaled native surface lost cursor anchor");
   crop.Pan(-10,10);
   Require(crop.X<=.60001&&crop.Y==0&&crop.Geometry(1920,1080)=="768x432+1152+0","Crop pan/clamp invalid");
+  bounds=crop.SurfaceBounds(1000,600);Require(bounds.X==-1500&&bounds.Y==0,"Native surface pan not clamped");
   crop.ZoomAt(100,.5,.5);Require(crop.Zoom==2.5,"Zoom limit not enforced");
   crop.ZoomAt(1,.5,.5);Require(crop.X==0&&crop.Y==0&&crop.Geometry(1920,1080)=="","Zoom reset invalid");
   Console.WriteLine("Passed: cursor anchored zoom, 250% limit, pan and reset");

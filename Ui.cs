@@ -11,6 +11,48 @@ using System.Reflection;
 using Microsoft.Win32;
 using System.Collections.Generic;
 namespace GameClips {
+ // One lightweight animated progress surface shared by the queue and installer.
+ public sealed class SmoothProgress:FrameworkElement {
+  double target,shown,phase;TimeSpan last;
+  readonly System.Windows.Threading.DispatcherTimer timer;
+  public SmoothProgress(){
+   Height=6;SnapsToDevicePixels=true;
+   timer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render){Interval=TimeSpan.FromMilliseconds(16)};
+   timer.Tick+=(s,e)=>Frame();
+   Loaded+=(s,e)=>Wake();Unloaded+=(s,e)=>timer.Stop();
+   IsVisibleChanged+=(s,e)=>{if(IsVisible)Wake();else timer.Stop();};
+  }
+  public void Set(double value,bool reset=false){
+   target=Math.Max(0,Math.Min(100,value));
+   if(reset){shown=target;last=TimeSpan.Zero;phase=0;}
+   InvalidateVisual();Wake();
+  }
+  void Wake(){if(IsLoaded&&IsVisible&&!timer.IsEnabled&&(Math.Abs(target-shown)>.01||(target>0&&target<100))){last=TimeSpan.Zero;timer.Start();}}
+  void Frame(){
+   var now=TimeSpan.FromTicks(DateTime.UtcNow.Ticks);
+   double dt=last==TimeSpan.Zero?.016:Math.Max(0,Math.Min(.1,(now-last).TotalSeconds));last=now;
+   shown+=(target-shown)*(1-Math.Exp(-dt/.13));phase=(phase+dt/1.65)%1;
+   if(Math.Abs(target-shown)<.2)shown=target;
+   InvalidateVisual();if(shown==target&&(target==0||target==100))timer.Stop();
+  }
+  protected override void OnRender(DrawingContext dc){
+   base.OnRender(dc);double w=ActualWidth,h=ActualHeight;
+   if(w<=0||h<=0)return;double r=h/2;
+   var track=TryFindResource("line") as Brush??Brushes.DimGray;
+   var fill=TryFindResource("gold") as Brush??Brushes.Gold;
+   dc.DrawRoundedRectangle(track,null,new Rect(0,0,w,h),r,r);
+   double end=w*shown/100;if(end<=0)return;
+   var rect=new Rect(0,0,end,h);
+   dc.PushClip(new RectangleGeometry(rect,r,r));dc.DrawRectangle(fill,null,rect);
+   if(target>0&&target<100){
+    double span=Math.Min(110,Math.Max(24,end*.4)),x=-span+(end+span)*phase;
+    var glow=new LinearGradientBrush{StartPoint=new Point(0,.5),EndPoint=new Point(1,.5)};
+    glow.GradientStops.Add(new GradientStop(Color.FromArgb(0,255,255,255),0));glow.GradientStops.Add(new GradientStop(Color.FromArgb(105,255,255,255),.5));glow.GradientStops.Add(new GradientStop(Color.FromArgb(0,255,255,255),1));
+    dc.DrawRectangle(glow,null,new Rect(x,0,span,h));
+   }
+   dc.Pop();
+  }
+ }
  public class Ui:Window {
   public static Stream Resource(string key){return Assembly.GetExecutingAssembly().GetManifestResourceStream(key);}
   public static Brush Paint(string s){return (Brush)new BrushConverter().ConvertFromString(s);}

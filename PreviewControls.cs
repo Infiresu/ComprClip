@@ -17,6 +17,12 @@ namespace GameClips {
    X+=x/Zoom-x/level;Y+=y/Zoom-y/level;Zoom=level;Limit();
   }
   public void Pan(double dx,double dy){X-=dx/Zoom;Y-=dy/Zoom;Limit();}
+  // The native renderer is scaled as a whole; the parent HWND clips it.
+  public System.Drawing.Rectangle SurfaceBounds(int width,int height){
+   int w=Math.Max(width,(int)Math.Round(width*Zoom)),h=Math.Max(height,(int)Math.Round(height*Zoom));
+   int x=Math.Max(width-w,Math.Min(0,-(int)Math.Round(X*w))),y=Math.Max(height-h,Math.Min(0,-(int)Math.Round(Y*h)));
+   return new System.Drawing.Rectangle(x,y,w,h);
+  }
   public string Geometry(uint width,uint height){
    if(Zoom<=1||width<2||height<2)return "";
    int w=Math.Max(2,((int)(width/Zoom)/2)*2),h=Math.Max(2,((int)(height/Zoom)/2)*2);

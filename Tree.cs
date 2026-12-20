@@ -69,7 +69,9 @@ namespace GameClips {
     }
     r.Children.Add(new Row{J=j,Level=r.Level+1});
    }
-   Comparison<Row> cmp=(a,b)=>a.Folder!=b.Folder?(a.Folder?-1:1):(desc?-1:1)*Comparer<IComparable>.Default.Compare(a.Key(key),b.Key(key));
+   // Cache the sort keys: encoding can update a Job while an interactive sort runs.
+   var keys=key==null?null:roots.SelectMany(r=>r.Walk(true)).ToDictionary(r=>r,r=>r.Key(key));
+   Comparison<Row> cmp=(a,b)=>a.Folder!=b.Folder?(a.Folder?-1:1):(desc?-1:1)*Comparer<IComparable>.Default.Compare(keys[a],keys[b]);
    if(key!=null){roots.Sort(cmp);foreach(var r in dirs.Values)r.Children.Sort(cmp);}
    else foreach(var r in dirs.Values)r.Children=r.Children.OrderByDescending(x=>x.Folder).ToList();
    return roots;

@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
-[assembly:System.Reflection.AssemblyVersion("0.6.2.0")]
+[assembly:System.Reflection.AssemblyVersion("0.6.3.0")]
 namespace GameClips {
  public partial class MainForm {
   const string DefaultRepository = "Infiresu/ComprClip";
@@ -73,7 +73,7 @@ namespace GameClips {
      SetAppearance(theme,accent);
      codec=c;preset=p;cq=(int)quality.Value;min=(int)saving.Value;auto=updates.IsChecked==true;Core.Fast=fast.IsChecked==true;
      File.WriteAllLines(prefs,new[]{repo,auto.ToString(),Core.Fast.ToString(),codec.ToString(),cq.ToString(),preset.ToString(),min.ToString()});
-     if(apply.IsChecked==true)foreach(var j in Files().Where(Eligible))Apply(j);
+     if(apply.IsChecked==true)foreach(var j in Files().Where(j=>Eligible(j)&&j!=activeJob))Apply(j);
      Save();Render();d.Close();
     }catch(Exception ex){MessageBox.Show(this,ex.Message);}
    },true));line.Children.Add(d.Btn("Отмена",d.Close));
@@ -91,17 +91,18 @@ namespace GameClips {
   }
   async void CheckRelease(bool silent){
    if(checking||playingPreview)return;
+   if(busy){if(!silent)MessageBox.Show(this,"Дождитесь окончания обработки, чтобы установить обновление.");return;}
    string source=repo;
    if(source==""){Error("Сначала укажите репозиторий GitHub.");return;}
    checking=true;
    string file=null;
    try{
-    feedback.Text="Проверяю GitHub Releases…";
+    if(!busy)feedback.Text="Проверяю GitHub Releases…";
     ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
     using(var web=new WebClient()){
-     web.Headers["User-Agent"]="ComprClip/0.6.2";
+     web.Headers["User-Agent"]="ComprClip/0.6.3";
      var json=await web.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/"+source+"/releases/latest"));
-     if(!IsVisible)return;
+     if(!IsVisible||busy||playingPreview)return;
      var release=Core.Dict(new JavaScriptSerializer().DeserializeObject(json));
      var tag=Core.S(release,"tag_name");Version v;
      if(!Version.TryParse(tag.TrimStart(new[]{'v'}),out v))throw new Exception("Неверная версия релиза");
@@ -113,21 +114,24 @@ namespace GameClips {
      if(!Regex.IsMatch(digest,"^sha256:[0-9a-fA-F]{64}$"))throw new Exception("Нет SHA-256 в GitHub Releases");
      feedback.Text="Доступна версия "+v;
      if(busy||playingPreview||MessageBox.Show(this,"Скачать и установить ComprClip "+v+" из "+source+"? Программа перезапустится.","Обновление",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+     if(busy||playingPreview)return;downloading=true;Buttons();progress.Set(0,true);
      file=Path.Combine(Path.GetTempPath(),"ComprClip-"+Guid.NewGuid().ToString("N")+".exe");
-     web.DownloadProgressChanged+=(s,e)=>{if(IsVisible)feedback.Text="Загрузка "+e.ProgressPercentage+"%";};
-     web.Headers["User-Agent"]="ComprClip/0.6.2";
+     web.DownloadProgressChanged+=(s,e)=>{if(IsVisible&&downloading){feedback.Text="Загрузка "+e.ProgressPercentage+"%";progress.Set(e.ProgressPercentage*.95);}};
+     web.Headers["User-Agent"]="ComprClip/0.6.3";
      await web.DownloadFileTaskAsync(new Uri("https://github.com/"+source+"/releases/download/"+Uri.EscapeDataString(tag)+"/ComprClip-Setup.exe"),file);
+     feedback.Text="Проверка загруженного обновления…";progress.Set(97);
      string hash=await Task.Run(()=>Core.Hash(file,CancellationToken.None));
      if(!IsVisible)return;
      if(!digest.Equals("sha256:"+hash,StringComparison.OrdinalIgnoreCase))throw new Exception("Ошибка проверки SHA-256");
      if(busy||playingPreview){Error("Дождитесь окончания обработки или закройте предпросмотр и повторите обновление.");return;}
-     Save();
+     progress.Set(100);feedback.Text="Запуск установщика…";await Task.Delay(350);
+     if(!IsVisible)return;Save();
      if(preview!=null)preview.Cancel();
      Process.Start(new ProcessStartInfo(file,"/update "+Process.GetCurrentProcess().Id){UseShellExecute=false,WorkingDirectory=Path.GetTempPath()});
      file=null;Close();
     }
-   }catch(Exception e){Core.Log(e.ToString());if(IsVisible){feedback.Text="Обновление недоступно. Подробности в журнале.";if(!silent)Error(e.Message);}}
-   finally{if(file!=null)try{File.Delete(file);}catch{}checking=false;}
+   }catch(Exception e){Core.Log(e.ToString());if(IsVisible&&!busy){feedback.Text="Обновление недоступно. Подробности в журнале.";if(!silent)Error(e.Message);}}
+   finally{if(file!=null)try{File.Delete(file);}catch{}checking=false;if(downloading){downloading=false;if(IsVisible){progress.Set(0,true);Buttons();Previews();}}}
   }
  }
 }

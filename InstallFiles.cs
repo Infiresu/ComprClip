@@ -77,7 +77,7 @@ namespace GameClips {
     }
    }
   }
-  internal static void Replace(string folder,Stream payload,Action<string> status,int timeout=15000){
+  internal static void Replace(string folder,Stream payload,Action<string> status,int timeout=15000,Action<double> progress=null){
    string root=Path.GetDirectoryName(folder);
    Directory.CreateDirectory(root);
    string stage=Path.Combine(root,Guid.NewGuid().ToString("N")),prev=stage+".old";
@@ -86,21 +86,29 @@ namespace GameClips {
     status("Распаковываем ComprClip и FFmpeg…");
     using(var zip=new ZipArchive(payload,ZipArchiveMode.Read,true))
     using(var list=new StreamWriter(Path.Combine(stage,"installed.txt"))){
+     long total=zip.Entries.Where(x=>x.Name!="").Sum(x=>x.Length),done=0;
+     byte[] buffer=new byte[256*1024];var clock=Stopwatch.StartNew();
      foreach(var entry in zip.Entries){
       if(entry.Name=="")continue;
       string dst=SafePath(stage,entry.FullName);
       Directory.CreateDirectory(Path.GetDirectoryName(dst));
-      using(var input=entry.Open())using(var output=File.Create(dst))input.CopyTo(output);
+      using(var input=entry.Open())using(var output=File.Create(dst)){
+       int count;while((count=input.Read(buffer,0,buffer.Length))>0){
+        output.Write(buffer,0,count);done+=count;
+        if(progress!=null&&clock.ElapsedMilliseconds>=80){progress(5+80.0*done/Math.Max(1L,total));clock.Restart();}
+       }
+      }
       list.WriteLine(entry.FullName);
      }
     }
+    if(progress!=null)progress(85);
     if(Directory.Exists(folder)){
      var paths=Manifest(folder);
      foreach(var path in paths){
       if(!File.Exists(path))continue;
       Retry(()=>{using(var f=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){}},path,status,timeout);
      }
-     status("Обновляем файлы программы…");
+     if(progress!=null)progress(92);status("Обновляем файлы программы…");
      Retry(()=>Directory.Move(folder,prev),folder,status,timeout);
     }
     try{Retry(()=>Directory.Move(stage,folder),folder,status,timeout);}
@@ -111,6 +119,7 @@ namespace GameClips {
      }
      throw;
     }
+    if(progress!=null)progress(97);
     if(Directory.Exists(prev)){
      // Installation is already committed. Old files may still be locked by antivirus.
      // A cleanup error must not report the new installation as failed.

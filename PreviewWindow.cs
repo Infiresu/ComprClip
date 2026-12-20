@@ -15,7 +15,7 @@ namespace GameClips {
  public sealed class PreviewWindow:Ui {
   readonly string path;
   readonly WindowsFormsHost host;
-  readonly System.Windows.Forms.Panel video;
+  readonly System.Windows.Forms.Panel video,renderSurface;
   readonly Slider timeline,volume,zoomSlider;
   readonly Button zoomButton;
   readonly Grid layout;
@@ -150,11 +150,11 @@ namespace GameClips {
     await System.Threading.Tasks.Task.Run(()=>Cut(path,tmp,a,b,ct));
     ct.ThrowIfCancellationRequested();
     if(replace){
-     if(!canReplace())throw new IOException("Дождитесь окончания обработки очереди.");
+     if(!canReplace())throw new IOException("Этот клип сейчас занят. Дождитесь окончания его обработки.");
      // Decode the entire output as a safety check before closing the original.
      await System.Threading.Tasks.Task.Run(()=>Core.Run(Core.FFmpeg,new[]{"-nostdin","-v","error","-xerror","-i",tmp,"-map","0:v:0","-map","0:a?","-f","null","-"},ct));
      ct.ThrowIfCancellationRequested();
-     if(!canReplace())throw new IOException("Дождитесь окончания обработки очереди.");
+     if(!canReplace())throw new IOException("Этот клип сейчас занят. Дождитесь окончания его обработки.");
      timer.Stop();player.Dispose();player=null;released=true;
      backup=await System.Threading.Tasks.Task.Run(()=>ReplaceTrim(path,tmp,dst,sourceHash,ct));
      committed=true;
@@ -219,7 +219,12 @@ namespace GameClips {
    cropDirty=true;if(cropScheduled)return;cropScheduled=true;
    Dispatcher.BeginInvoke(DispatcherPriority.Render,new Action(()=>{cropScheduled=false;ApplyCrop();}));
   }
-  void ApplyCrop(){if(cropDirty&&player!=null&&!resizing&&player.Zoom(crop))cropDirty=false;}
+  void ApplyCrop(){
+   if(closed||video.IsDisposed||!cropDirty||resizing||video.ClientSize.Width<2||video.ClientSize.Height<2)return;
+   var bounds=crop.SurfaceBounds(video.ClientSize.Width,video.ClientSize.Height);
+   if(renderSurface.Bounds!=bounds)renderSurface.Bounds=bounds;
+   cropDirty=false;
+  }
   void WheelMessage(ref MSG msg,ref bool handled){
    if(mouseHook!=IntPtr.Zero||handled||msg.message!=0x20A||!IsActive||!video.IsHandleCreated)return;
    var pos=System.Windows.Forms.Cursor.Position;
@@ -318,6 +323,8 @@ namespace GameClips {
    Grid.SetRow(viewport,1);layout.Children.Add(viewport);
    host=new WindowsFormsHost();
    video=new System.Windows.Forms.Panel{BackColor=System.Drawing.Color.Black};
+   renderSurface=new System.Windows.Forms.Panel{BackColor=System.Drawing.Color.Black};
+   video.Controls.Add(renderSurface);video.Resize+=(s,e)=>QueueCrop();
    host.Child=video;viewport.Children.Add(host);
    freezeFrame=new Image{Stretch=Stretch.Uniform,Visibility=Visibility.Collapsed};viewport.Children.Add(freezeFrame);
    viewport.SizeChanged+=(s,e)=>FitSurface();
@@ -366,10 +373,12 @@ namespace GameClips {
    };
    Follow(zoomSlider);
    host.PreviewMouseWheel+=(s,e)=>{if(mouseHook==IntPtr.Zero){WheelZoom(e.Delta,System.Windows.Forms.Cursor.Position);e.Handled=true;}};
-   video.MouseWheel+=(s,e)=>{if(mouseHook==IntPtr.Zero)WheelZoom(e.Delta,System.Windows.Forms.Cursor.Position);};
-   video.MouseDown+=(s,e)=>{if(mouseHook==IntPtr.Zero&&e.Button==System.Windows.Forms.MouseButtons.Left&&crop.Zoom>1){panning=true;panPoint=video.PointToScreen(e.Location);video.Capture=true;}};
-   video.MouseMove+=(s,e)=>{if(mouseHook==IntPtr.Zero&&panning){var p=video.PointToScreen(e.Location);crop.Pan((p.X-panPoint.X)/Math.Max(1.0,video.Width),(p.Y-panPoint.Y)/Math.Max(1.0,video.Height));panPoint=p;QueueCrop();}};
-   video.MouseUp+=(s,e)=>{if(mouseHook==IntPtr.Zero&&panning){panning=false;video.Capture=false;}};
+   foreach(var panel in new[]{video,renderSurface}){
+    panel.MouseWheel+=(s,e)=>{if(mouseHook==IntPtr.Zero)WheelZoom(e.Delta,System.Windows.Forms.Cursor.Position);};
+    panel.MouseDown+=(s,e)=>{if(mouseHook==IntPtr.Zero&&e.Button==System.Windows.Forms.MouseButtons.Left&&crop.Zoom>1){panning=true;panPoint=panel.PointToScreen(e.Location);panel.Capture=true;}};
+    panel.MouseMove+=(s,e)=>{if(mouseHook==IntPtr.Zero&&panning){var p=panel.PointToScreen(e.Location);crop.Pan((p.X-panPoint.X)/Math.Max(1.0,video.Width),(p.Y-panPoint.Y)/Math.Max(1.0,video.Height));panPoint=p;QueueCrop();}};
+    panel.MouseUp+=(s,e)=>{if(mouseHook==IntPtr.Zero&&panning){panning=false;panel.Capture=false;}};
+   }
    ComponentDispatcher.ThreadFilterMessage+=WheelMessage;
    editor=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,2,0,7)};
    panel.Children.Add(editor);
@@ -398,7 +407,7 @@ namespace GameClips {
     var media=await System.Threading.Tasks.Task.Run(()=>Core.Probe(path,ct));
     if(closed)return;
     if(!fitDone)Fit(media);
-    player=new LivePlayer(path,video.Handle,media.Audio.Count);player.SetVolume((int)volume.Value);player.Play();cropDirty=true;volumeApplied=false;play.IsEnabled=true;timer.Start();
+    cropDirty=true;ApplyCrop();player=new LivePlayer(path,renderSurface.Handle,media.Audio.Count);player.SetVolume((int)volume.Value);player.Play();cropDirty=true;volumeApplied=false;play.IsEnabled=true;timer.Start();
    }catch(Exception e){if(!closed){Core.Log(e.ToString());status.Text=e.Message;}}
   }
   void FinishSeek(){

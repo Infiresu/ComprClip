@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Linq;
 using System.IO.Compression;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,14 +31,18 @@ class InstallTest {
     }
    }
    Check(File.ReadAllText(exe)=="old");
+   var progress=new List<double>();
    using(var locked=new FileStream(exe,FileMode.Open,FileAccess.Read,FileShare.None)){
     var release=Task.Run(()=>{Thread.Sleep(1200);locked.Dispose();});
-    using(var payload=MakePayload())InstallFiles.Replace(app,payload,s=>{},5000);
+    using(var payload=MakePayload())InstallFiles.Replace(app,payload,s=>{},5000,progress.Add);
     release.Wait();
    }
    Check(File.ReadAllText(exe)=="new"&&File.Exists(Path.Combine(app,"bin","ffmpeg.exe")));
    Check(Directory.GetDirectories(root).Length==1);
+   Check(progress.Count>=3&&progress.Last()==97&&progress.SequenceEqual(progress.OrderBy(x=>x)));
+   Console.WriteLine("Passed: monotonic extraction and commit progress");
    Console.WriteLine("Passed: lock reports exact path, failed update preserves old install, retry succeeds after lock released.");
   }finally{Directory.Delete(root,true);}
  }
 }
+

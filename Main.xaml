@@ -3,7 +3,7 @@
  <DockPanel Margin="18,6,6,0" Height="42" Background="Transparent">
   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Name="WindowButtons"/>
   <StackPanel Name="TitleBar" Orientation="Horizontal" Background="Transparent">
-   <Image Width="26" Height="26" Name="Logo"/><TextBlock Margin="10,0" VerticalAlignment="Center" FontWeight="SemiBold">ComprClip <Run Foreground="{DynamicResource muted}">  0.6.2</Run></TextBlock>
+   <Image Width="26" Height="26" Name="Logo"/><TextBlock Margin="10,0" VerticalAlignment="Center" FontWeight="SemiBold">ComprClip <Run Foreground="{DynamicResource muted}">  0.6.3</Run></TextBlock>
   </StackPanel>
  </DockPanel>
  <DockPanel Grid.Row="1" Margin="26,16,19,15">
@@ -47,7 +47,15 @@
  <DataGridTemplateColumn Header="Папка / клип" Width="2.6*" MinWidth="285" SortMemberPath="Name" CanUserSort="True">
  <DataGridTemplateColumn.CellTemplate><DataTemplate>
  <DockPanel Margin="{Binding Indent}" ToolTip="{Binding FileName}">
- <Border Tag="fold" Cursor="Hand" Background="Transparent" Width="29" VerticalAlignment="Stretch"><TextBlock Text="{Binding Arrow}" IsHitTestVisible="False" FontFamily="Segoe MDL2 Assets" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource gold}"/></Border>
+ <Grid Width="29" VerticalAlignment="Stretch">
+ <Border Tag="fold" Cursor="Hand" Background="Transparent">
+ <Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Folder}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Border.Style>
+ <TextBlock Text="{Binding Arrow}" IsHitTestVisible="False" FontFamily="Segoe MDL2 Assets" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource gold}"/></Border>
+ <Border Tag="choose" Cursor="Hand" Background="Transparent" ToolTip="Выбрать клип">
+ <Border.Style><Style TargetType="Border"><Style.Triggers><DataTrigger Binding="{Binding Folder}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Border.Style>
+ <CheckBox IsHitTestVisible="False" Focusable="False" HorizontalAlignment="Center" VerticalAlignment="Center" IsChecked="{Binding RelativeSource={RelativeSource AncestorType=DataGridRow}, Path=IsSelected, Mode=OneWay}">
+ <CheckBox.Template><ControlTemplate TargetType="CheckBox"><Border x:Name="Box" Width="18" Height="18" CornerRadius="4" BorderThickness="1.5" BorderBrush="{DynamicResource muted}" Background="Transparent"><Path x:Name="Tick" Data="M 3,8 L 7,12 L 14,4" Stroke="{DynamicResource onAccent}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed"/></Border><ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="Box" Property="Background" Value="{DynamicResource gold}"/><Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource gold}"/><Setter TargetName="Tick" Property="Visibility" Value="Visible"/></Trigger></ControlTemplate.Triggers></ControlTemplate></CheckBox.Template>
+ </CheckBox></Border></Grid>
  <Grid Width="66" Height="38" Margin="0,0,12,0"><Border CornerRadius="7" Background="{DynamicResource button}"/><TextBlock FontFamily="Segoe MDL2 Assets" FontSize="20" Text="{Binding Symbol}" Foreground="{DynamicResource gold}" VerticalAlignment="Center" HorizontalAlignment="Center"/><Image Source="{Binding Thumb}" Stretch="Uniform"/></Grid>
  <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
  </DockPanel>
@@ -57,5 +65,5 @@
  </DataGrid>
  <StackPanel Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"><TextBlock FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center">Добавьте папку с клипами</TextBlock><TextBlock Foreground="{DynamicResource muted}" Margin="0,8">Перетащите её сюда или нажмите «+ Папка»</TextBlock></StackPanel>
  </Grid></Border>
- <StackPanel Grid.Row="4" Margin="26,15,26,18"><ProgressBar Name="Progress" Height="4" BorderThickness="0" Background="{DynamicResource line}" Foreground="{DynamicResource gold}"/><TextBlock Margin="0,9,0,0" TextTrimming="CharacterEllipsis" Name="Status" Foreground="{DynamicResource muted}"/></StackPanel>
+ <StackPanel Grid.Row="4" Margin="26,15,26,18"><Border Name="ProgressSlot" Height="6"/><TextBlock Margin="0,9,0,0" TextTrimming="CharacterEllipsis" Name="Status" Foreground="{DynamicResource muted}"/></StackPanel>
 </Grid>

@@ -120,13 +120,13 @@ namespace GameClips {
    return Path.Combine(Path.GetDirectoryName(j.Source),Path.GetFileNameWithoutExtension(j.Source)+".__gcc_"+j.Codec+"_CQ"+j.CQ+"_"+j.Id+".mp4");
   }
   public const string ClockFilter="settb=1/90000,setpts='if(eq(N,0),PTS,max(PTS,PREV_OUTPTS+1))'";
-  public static bool Fast=true;
+  public static volatile bool Fast=true;
   public static List<string> EncodeArgs(Job j,Media m,string dst){
-   string pix=S(m.Video,"pix_fmt");bool ten=pix=="yuv420p10le"||pix=="p010le";
+   bool fast=Fast;string pix=S(m.Video,"pix_fmt");bool ten=pix=="yuv420p10le"||pix=="p010le";
    var a=new List<string>{"-hide_banner","-v","warning","-xerror","-nostdin","-n","-noautorotate","-i",j.Source,
     "-map","0","-map_metadata","0","-map_chapters","0","-c","copy","-c:v",""+(j.Codec=="AV1"?"av1_nvenc":"hevc_nvenc"),
-    "-preset",j.Preset,"-tune","hq","-rc","vbr","-cq",j.CQ.ToString(),"-b:v","0","-multipass",Fast?"disabled":"fullres",
-    "-rc-lookahead",Fast?"16":"32","-spatial-aq","1","-temporal-aq","1","-bf","3","-pix_fmt",ten?"p010le":"yuv420p",
+    "-preset",j.Preset,"-tune","hq","-rc","vbr","-cq",j.CQ.ToString(),"-b:v","0","-multipass",fast?"disabled":"fullres",
+    "-rc-lookahead",fast?"16":"32","-spatial-aq","1","-temporal-aq","1","-bf","3","-pix_fmt",ten?"p010le":"yuv420p",
     "-vf",ClockFilter,"-enc_time_base:v","1:90000","-video_track_timescale","90000","-fps_mode","passthrough"};
    if(j.Codec=="HEVC"){a.AddRange(new[]{"-profile:v",ten?"main10":"main","-tag:v","hvc1"});}
    if(m.Rate>0&&m.Rate<241)a.AddRange(new[]{"-g",Math.Max(1,(int)Math.Round(m.Rate*2)).ToString()});
@@ -181,19 +181,19 @@ namespace GameClips {
     if(File.Exists(partial))throw new IOException("Остался временный файл предыдущего запуска: "+partial+". Удалите его вручную после проверки.");
     long free=new DriveInfo(Path.GetPathRoot(j.Source)).AvailableFreeSpace;
     if(free<Math.Max(64L*1024*1024,j.Before+16L*1024*1024))throw new IOException("Мало свободного места для временного файла (нужно примерно как размер оригинала)");
-    status("Контрольная сумма исходника",0);j.SourceHash=Hash(j.Source,c);
+    status("Контрольная сумма исходника",2);j.SourceHash=Hash(j.Source,c);
     string expected=S(m.Video,"nb_frames");
     if(Num(expected)<=0){
-     status("Подсчёт кадров исходника",0);
+     status("Подсчёт кадров исходника",4);
      expected=S(Probe(j.Source,c,true).Video,"nb_read_frames");
     }
     int encoded=0,decoded=0;
     string ah=AudioHash(j.Source,m,c);
-    status("Кодирование "+j.Codec+" CQ "+j.CQ,0);ownPartial=true;
+    status("Кодирование "+j.Codec+" CQ "+j.CQ,5);ownPartial=true;
     var args=EncodeArgs(j,m,partial);
     Action<string> report=line=>{
      if(line.StartsWith("frame="))int.TryParse(line.Substring(6).Trim(),out encoded);
-     if(line.StartsWith("out_time_us=")){double t=Num(line.Substring(12))/1000000;status("Кодирование "+j.Codec+" CQ "+j.CQ,Math.Max(0,Math.Min(99,t/m.Duration*100)));}
+     if(line.StartsWith("out_time_us=")){double t=Num(line.Substring(12))/1000000;status("Кодирование "+j.Codec+" CQ "+j.CQ,5+Math.Max(0,Math.Min(75,t/m.Duration*75)));}
     };
     try{Run(FFmpeg,args,c,report);}
     catch(IOException err){
@@ -207,18 +207,18 @@ namespace GameClips {
     if(!j.Test&&saving<j.MinSaving){j.State="Пропуск";j.Note="Экономия "+saving.ToString("F1")+"% ниже порога";return;}
     if(encoded<=0||encoded!=Num(expected))throw new IOException("Число кадров после кодирования отличается от исходника");
     m.Video["nb_read_frames"]=encoded.ToString();
-    status("Проверка всех кадров",0);var n=Probe(partial,c);
+    status("Проверка всех кадров",80);var n=Probe(partial,c);
     Run(FFmpeg,new[]{"-hide_banner","-v","error","-xerror","-err_detect","explode","-nostdin","-i",partial,"-map","0:v","-map","0:a?","-fps_mode","passthrough","-progress","pipe:1","-nostats","-f","null","-"},c,line=>{
-     if(line.StartsWith("frame="))int.TryParse(line.Substring(6).Trim(),out decoded);
+     if(line.StartsWith("frame=")){int.TryParse(line.Substring(6).Trim(),out decoded);status("Проверка всех кадров",80+Math.Min(12,12.0*decoded/Math.Max(1,encoded)));}
     });
     n.Video["nb_read_frames"]=decoded.ToString();Validate(m,n,j.Codec);
-    status("Проверка неизменности аудио и исходника",0);
+    status("Проверка неизменности аудио и исходника",94);
     if(AudioHash(partial,n,c)!=ah)throw new IOException("Контрольные суммы аудиопакетов различаются");
     if(Hash(j.Source,c)!=j.SourceHash||File.GetLastWriteTimeUtc(j.Source).Ticks!=j.Modified)throw new IOException("Исходник изменился");
-    status("Фиксация результата",100);j.OutputHash=Hash(partial,c);
+    status("Фиксация результата",98);j.OutputHash=Hash(partial,c);
     File.SetCreationTimeUtc(partial,new DateTime(j.Created,DateTimeKind.Utc));File.SetLastWriteTimeUtc(partial,new DateTime(j.Modified,DateTimeKind.Utc));
     c.ThrowIfCancellationRequested();File.Move(partial,output);ownPartial=false;
-    j.Output=output;j.State=j.Test?"Тест готов":"Готов";j.Note="Проверено. Оригинал сохранён.";
+    j.Output=output;j.State=j.Test?"Тест готов":"Готов";j.Note="Проверено. Оригинал сохранён.";status("Готово",100);
    }catch(OperationCanceledException){j.State="Ожидает";j.Note="Остановлено";throw;}
     catch(Exception e){j.State="Ошибка";j.Note=e.Message;Log("Ошибка "+j.Source+": "+e);}
    finally{Log("Время задания: "+elapsed.Elapsed+" / "+j.State);if(ownPartial){try{if(File.Exists(partial))File.Delete(partial);}catch(Exception ex){Log("Не удалён временный файл: "+ex.Message);}}}

@@ -17,7 +17,7 @@ class SmokeTest {
   if(File.Exists(Core.StatePath)||File.Exists(Path.Combine(Core.Data,"settings.ini")))throw new Exception("Use a clean test profile");
   File.WriteAllLines(Path.Combine(Core.Data,"settings.ini"),new[]{"Infiresu/ComprClip","False","True","0","22","6","15"});
   var q=new QueueData();q.Roots.Add(Core.Data);
-  q.Jobs.Add(new Job{Id="test",Source=Path.Combine(Core.Data,"clip.mp4"),State="Ожидает",Before=10,Codec="HEVC",CQ=22});Core.Save(q);
+  for(int i=1;i<=3;i++)q.Jobs.Add(new Job{Id="test"+i,Source=Path.Combine(Core.Data,"clip"+i+".mp4"),State="Ожидает",Before=10*i,Duration=i,Codec="HEVC",CQ=22});Core.Save(q);
   var app=new Application();var w=new MainForm();
   w.ContentRendered+=(s,e)=>{
    var range=new TrimTimeline();range.Reset(10000,5000);range.SetBoundary(true,2500);range.SetBoundary(false,7500);
@@ -28,7 +28,7 @@ class SmokeTest {
    Console.WriteLine("Passed: unified trim boundaries and playhead");
    CaptionTest.Verify(w);
    var list=(DataGrid)((Grid)((Grid)w.Content).Children[0]).FindName("List");
-   if(list.Columns.Count!=8||list.Items.Count!=2)throw new Exception("Tree failed");
+   if(list.Columns.Count!=8||list.Items.Count!=4)throw new Exception("Tree failed");
    list.SelectedIndex=0;list.UpdateLayout();
    if(!((Row)list.SelectedItem).Folder)throw new Exception("Selection failed");
    var row=(DataGridRow)list.ItemContainerGenerator.ContainerFromIndex(0);
@@ -39,6 +39,27 @@ class SmokeTest {
    DependencyObject cell=hit2==null?null:hit2.VisualHit;
    while(cell!=null&&!(cell is DataGridCell))cell=VisualTreeHelper.GetParent(cell);
    if(cell==null)throw new Exception("Cell blank area not hit-testable");
+   var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+   var select=typeof(MainForm).GetMethod("SelectRow",flags);
+   var mode=typeof(MainForm).GetMethod("SetMultiSelect",flags);
+   var busy=typeof(MainForm).GetField("busy",flags);
+   var active=typeof(MainForm).GetField("activeJob",flags);
+   var canMutate=typeof(MainForm).GetMethod("CanMutate",flags);
+   var files=list.Items.Cast<Row>().Where(r=>!r.Folder).ToArray();
+   select.Invoke(w,new object[]{files[0],false,false});
+   select.Invoke(w,new object[]{files[2],true,false});
+   if(list.SelectedItems.Count!=2||!list.SelectedItems.Contains(files[0])||!list.SelectedItems.Contains(files[2]))throw new Exception("Ctrl point selection failed");
+   select.Invoke(w,new object[]{files[0],true,false});
+   if(list.SelectedItems.Count!=1||!list.SelectedItems.Contains(files[2]))throw new Exception("Ctrl deselection failed");
+   mode.Invoke(w,new object[]{true});select.Invoke(w,new object[]{files[0],false,false});
+   if(list.SelectedItems.Count!=2)throw new Exception("Persistent multiselect failed");
+   select.Invoke(w,new object[]{files[0],false,false});mode.Invoke(w,new object[]{false});
+   if(list.SelectedItems.Count!=1)throw new Exception("Persistent deselection failed");
+   busy.SetValue(w,true);active.SetValue(w,files[0].J);
+   typeof(MainForm).GetMethod("Buttons",flags).Invoke(w,null);
+   if(!(bool)canMutate.Invoke(w,new object[]{files[2].J})||(bool)canMutate.Invoke(w,new object[]{files[0].J}))throw new Exception("Active source protection failed");
+   foreach(string field in new[]{"settings","del"})if(!((Button)typeof(MainForm).GetField(field,flags).GetValue(w)).IsEnabled)throw new Exception(field+" disabled during compression");
+   Console.WriteLine("Passed: Ctrl, persistent selection, active job locks and edit controls");
    var header=FindHeaders(list).First(h=>h.Column==list.Columns[1]);
    var click=typeof(DataGridColumnHeader).GetMethod("OnClick",BindingFlags.Instance|BindingFlags.NonPublic);
    click.Invoke(header,null);list.UpdateLayout();
@@ -50,6 +71,8 @@ class SmokeTest {
    if(list.Columns[1].SortDirection!=ListSortDirection.Descending||arrow.Visibility!=Visibility.Visible||arrow.Text!="▼")throw new Exception("Descending indicator missing");
    click.Invoke(header,null);list.UpdateLayout();
    if(list.Columns.Any(x=>x.SortDirection.HasValue))throw new Exception("Sort reset failed");
+   if(list.SelectedItems.Count!=1||((Row)list.SelectedItem).J!=files[2].J)throw new Exception("Selection lost after busy sort");
+   active.SetValue(w,null);busy.SetValue(w,false);
    var bar=(StackPanel)((Grid)((Grid)w.Content).Children[0]).FindName("WindowButtons");
    if(bar.Children.Count!=4||bar.Children.Cast<Button>().Any(b=>b.Width!=42||b.Height!=36))throw new Exception("Title controls uneven");
    Ui.SetAppearance(2,"#0078D4");w.UpdateLayout();
