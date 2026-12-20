@@ -11,7 +11,11 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
-[assembly:System.Reflection.AssemblyVersion("0.7.2.0")]
+[assembly:System.Reflection.AssemblyVersion("0.7.3.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.7.3.0")]
+[assembly:System.Reflection.AssemblyTitle("ComprClip")]
+[assembly:System.Reflection.AssemblyProduct("ComprClip")]
+[assembly:System.Reflection.AssemblyDescription("ComprClip — сжатие игровых клипов")]
 namespace GameClips {
  public partial class MainForm {
   const string DefaultRepository = "Infiresu/ComprClip";
@@ -57,6 +61,21 @@ namespace GameClips {
   }
   void Preferences(){
    StackPanel panel;var d=Dialog("Настройки",out panel);
+   d.Content=null;var leftPanel=panel;leftPanel.Margin=new Thickness(0);
+   var heading=(TextBlock)leftPanel.Children[0];leftPanel.Children.RemoveAt(0);heading.Margin=new Thickness(0,0,0,12);
+   var rightPanel=new StackPanel();
+   var layout=new Grid{Margin=new Thickness(22,18,22,18)};
+   layout.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+   layout.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+   layout.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+   layout.Children.Add(heading);
+   var columns=new Grid();
+   columns.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+   columns.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(26)});
+   columns.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+   columns.Children.Add(leftPanel);Grid.SetColumn(rightPanel,2);columns.Children.Add(rightPanel);
+   var body=new ScrollViewer{Content=columns,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+   Grid.SetRow(body,1);layout.Children.Add(body);
    int c=codec,theme=ThemeMode;
    string accent=Accent;
    var appearanceTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(220)};
@@ -67,24 +86,24 @@ namespace GameClips {
    };
    appearanceTimer.Tick+=(s,e)=>persistAppearance();
    Action applyAppearance=()=>{PreviewAppearance(theme,accent);appearanceDirty=true;appearanceTimer.Stop();appearanceTimer.Start();};
-   var checkRelease=d.Btn("Проверить обновления",()=>{d.Close();CheckRelease(false);},true);checkRelease.Margin=new Thickness(0,0,0,4);panel.Children.Add(checkRelease);
-   Func<string,bool,CheckBox> check=(s,x)=>{var b=new CheckBox{Content=s,IsChecked=x,Margin=new Thickness(0,10,0,5)};b.SetResourceReference(CheckBox.ForegroundProperty,"fg");panel.Children.Add(b);return b;};
+   var checkRelease=d.Btn("Проверить обновления",()=>{d.Close();CheckRelease(false);},true);checkRelease.Padding=new Thickness(12,7,12,7);checkRelease.Margin=new Thickness(0,0,0,4);panel.Children.Add(checkRelease);
+   Func<string,bool,CheckBox> check=(s,x)=>{var b=new CheckBox{Content=s,IsChecked=x,Margin=new Thickness(0,6,0,3)};b.SetResourceReference(CheckBox.ForegroundProperty,"fg");panel.Children.Add(b);return b;};
    var updates=check("Проверять обновления при запуске",auto);updates.Margin=new Thickness(0,6,0,4);
    Action<string> section=title=>{
-    var head=new TextBlock{Text=title,FontSize=17,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,18,0,6)};
+    var head=new TextBlock{Text=title,FontSize=17,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,11,0,5)};
     head.SetResourceReference(TextBlock.ForegroundProperty,"fg");panel.Children.Add(head);
    };
    section("Внешний вид");
    Action<string,string[],int,Action<int>> select=(label,items,index,set)=>{
-    var b=d.Btn("",()=>{});Func<int,string> labelText=n=>label+"     "+(label=="Кодек"?items[n].Split(new[]{" - "},StringSplitOptions.None)[0]:items[n]);DropLabel(b,labelText(index));if(label=="Кодек")b.ToolTip="Совместимость зависит от версии редактора, платформы и профиля кодека.";b.Margin=new Thickness(0,4,0,4);
+    var b=d.Btn("",()=>{});Func<int,string> labelText=n=>label+"     "+(label=="Кодек"?items[n].Split(new[]{" - "},StringSplitOptions.None)[0]:items[n]);DropLabel(b,labelText(index));if(label=="Кодек")b.ToolTip="Совместимость зависит от версии редактора, платформы и профиля кодека.";b.Margin=new Thickness(0,3,0,3);b.Padding=new Thickness(10,7,10,7);
     var menu=Menu();menu.PlacementTarget=b;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
     for(int i=0;i<items.Length;i++){int n=i;Item(menu,items[n],()=>{set(n);DropLabel(b,labelText(n));});}
     BindDropDown(b,()=>menu);panel.Children.Add(b);
    };
    select("Тема",new[]{"Как в Windows","Тёмная","Светлая"},theme,x=>{theme=x;applyAppearance();});
-   var colorRow=new DockPanel{Margin=new Thickness(0,4,0,10)};
-   var defaultColor=d.Btn("Как в Windows",()=>{});defaultColor.Margin=new Thickness(0);DockPanel.SetDock(defaultColor,Dock.Right);colorRow.Children.Add(defaultColor);
-   var colorButton=d.Btn("",()=>{});
+   var colorRow=new DockPanel{Margin=new Thickness(0,3,0,6)};
+   var defaultColor=d.Btn("Как в Windows",()=>{});defaultColor.Margin=new Thickness(0);defaultColor.Padding=new Thickness(10,7,10,7);DockPanel.SetDock(defaultColor,Dock.Right);colorRow.Children.Add(defaultColor);
+   var colorButton=d.Btn("",()=>{});colorButton.Padding=new Thickness(10,7,10,7);
    var palette=new Border{CornerRadius=new CornerRadius(14),Padding=new Thickness(18,10,18,14),Margin=new Thickness(0,0,0,10),Visibility=Visibility.Collapsed};
    palette.SetResourceReference(Border.BackgroundProperty,"surface");
    var chooser=new StackPanel();palette.Child=chooser;
@@ -123,25 +142,25 @@ namespace GameClips {
    var ps=(int[])presets.Clone();var qs=(int[])levels.Clone();ps[0]=preset;qs[0]=cq;
    Action refreshProfile=null;
    select("Энкодер",new[]{"Автоматически",names[0],names[1],names[2]},engineChoice,x=>{engineChoice=x;profileIndex=x==0?detected:x-1;refreshProfile();});
-   var profileButton=d.Btn("",()=>{});panel.Children.Add(profileButton);
+   var profileButton=d.Btn("",()=>{});profileButton.Padding=new Thickness(10,7,10,7);profileButton.Margin=new Thickness(0,2,0,2);panel.Children.Add(profileButton);
    BindDropDown(profileButton,()=>{
     var menu=Menu();menu.PlacementTarget=profileButton;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
     for(int i=0;i<options[profileIndex].Length;i++){int n=i;Item(menu,options[profileIndex][i],()=>{ps[profileIndex]=n;refreshProfile();});}return menu;
    });
    Func<string,int,int,int,Slider> slide=(label,low,high,val)=>{
-    var text=new TextBlock{Text=label+val,Margin=new Thickness(0,10,0,4)};panel.Children.Add(text);
-    var slider=new Slider{Minimum=low,Maximum=high,Value=val,TickFrequency=1,IsSnapToTickEnabled=true};
+    var text=new TextBlock{Text=label+val,Margin=new Thickness(0,7,0,2)};panel.Children.Add(text);
+    var slider=new Slider{Minimum=low,Maximum=high,Value=val,TickFrequency=1,IsSnapToTickEnabled=true,Height=23};
     Follow(slider);slider.ValueChanged+=(s,e)=>text.Text=label+slider.Value;panel.Children.Add(slider);return slider;
    };
-   var qualityLabel=new TextBlock{Margin=new Thickness(0,8,0,4)};panel.Children.Add(qualityLabel);
-   var quality=new Slider{Minimum=1,Maximum=35,TickFrequency=1,IsSnapToTickEnabled=true};Follow(quality);panel.Children.Add(quality);
+   var qualityLabel=new TextBlock{Margin=new Thickness(0,6,0,2)};panel.Children.Add(qualityLabel);
+   var quality=new Slider{Minimum=1,Maximum=35,TickFrequency=1,IsSnapToTickEnabled=true,Height=23};Follow(quality);panel.Children.Add(quality);
    Action showQuality=()=>qualityLabel.Text="Качество "+new[]{"CQ","QP","ICQ"}[profileIndex]+"     "+qs[profileIndex];
    quality.ValueChanged+=(sender,args)=>{qs[profileIndex]=(int)quality.Value;showQuality();};var saving=slide("Минимальная экономия, %     ",15,95,min);
    var fast=check("Быстрый NVENC  •  один проход",Core.Fast);
    refreshProfile=()=>{DropLabel(profileButton,names[profileIndex]+"   •   "+options[profileIndex][ps[profileIndex]]);quality.Value=qs[profileIndex];showQuality();fast.Visibility=profileIndex==0?Visibility.Visible:Visibility.Collapsed;};
    refreshProfile();
    var apply=check("Применить к выделенным ожидающим клипам",false);
-   section("Производительность");
+   panel=rightPanel;section("Производительность");((TextBlock)rightPanel.Children[0]).Margin=new Thickness(0,0,0,5);
    int performanceChoice=(int)performance;
    string[] descriptions={
     "Без ограничения скорости. Используются текущие параметры качества.",
@@ -154,8 +173,19 @@ namespace GameClips {
    select("Режим",PerformancePolicy.Names,performanceChoice,x=>{performanceChoice=x;performanceHint.Text=descriptions[x];});
    panel.Children.Add(performanceHint);
    var gameAuto=check("Автоматически включать игровой режим",automaticGaming);
-   var gameHint=new TextBlock{Text="Полноэкранные игры и игры Steam/Epic на переднем плане распознаются автоматически. Для надёжного обнаружения оконных игр добавьте их EXE. Режим простоя учитывает игры независимо от галочки.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,6)};
-   gameHint.SetResourceReference(TextBlock.ForegroundProperty,"muted");panel.Children.Add(gameHint);
+   panel.Children.Remove(gameAuto);
+   var gameRow=new DockPanel{LastChildFill=true,Margin=new Thickness(0,8,0,8)};
+   gameAuto.Margin=new Thickness(0);gameAuto.VerticalAlignment=VerticalAlignment.Center;
+   gameAuto.Content=new TextBlock{Text="Автоматически включать игровой режим",TextWrapping=TextWrapping.Wrap};
+   var gameHint=new TextBlock{Text="При обнаружении игры программа переключается на игровой режим и возвращает прежний режим после её завершения. Полноэкранные игры и игры Steam/Epic на переднем плане распознаются автоматически. Для надёжного обнаружения оконных игр добавьте их EXE. Режим простоя учитывает игры независимо от галочки.",TextWrapping=TextWrapping.Wrap,MaxWidth=320};
+   var helpTip=new ToolTip{Content=gameHint,Padding=new Thickness(12)};
+   helpTip.SetResourceReference(ToolTip.BackgroundProperty,"card");helpTip.SetResourceReference(ToolTip.ForegroundProperty,"fg");helpTip.SetResourceReference(ToolTip.BorderBrushProperty,"line");
+   var helpMark=new TextBlock{Text="?",FontWeight=FontWeights.SemiBold,FontSize=12,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+   helpMark.SetResourceReference(TextBlock.ForegroundProperty,"muted");
+   var help=new Border{Width=22,Height=22,CornerRadius=new CornerRadius(11),BorderThickness=new Thickness(1),Margin=new Thickness(8,0,0,0),VerticalAlignment=VerticalAlignment.Center,Background=Brushes.Transparent,Child=helpMark,ToolTip=helpTip};
+   help.SetResourceReference(Border.BorderBrushProperty,"muted");ToolTipService.SetInitialShowDelay(help,250);ToolTipService.SetShowDuration(help,30000);
+   System.Windows.Automation.AutomationProperties.SetName(help,"Описание автоматического игрового режима");
+   DockPanel.SetDock(help,Dock.Right);gameRow.Children.Add(help);gameRow.Children.Add(gameAuto);panel.Children.Add(gameRow);
    var gameList=new TextBox{Text=String.Join("; ",games),AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=46,MaxHeight=100,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(8),Margin=new Thickness(0,3,0,6),ToolTip="Имена процессов через точку с запятой (например FortniteClient-Win64-Shipping.exe)"};
    gameList.SetResourceReference(TextBox.ForegroundProperty,"fg");gameList.SetResourceReference(TextBox.BackgroundProperty,"button");gameList.SetResourceReference(TextBox.BorderBrushProperty,"line");
    panel.Children.Add(new TextBlock{Text="Дополнительные игры (.exe)",Margin=new Thickness(0,4,0,2)});
@@ -164,8 +194,9 @@ namespace GameClips {
     var picker=new Microsoft.Win32.OpenFileDialog{Filter="Исполняемые файлы (*.exe)|*.exe",Multiselect=true};
     if(picker.ShowDialog(this)==true)gameList.Text=String.Join("; ",PerformancePolicy.GameNames(gameList.Text+";"+String.Join(";",picker.FileNames)));
    }));
-   var cacheRow=new DockPanel{Margin=new Thickness(0,14,0,0)};
-   var clearCache=d.Btn("Очистить кэш миниатюр",()=>{});clearCache.Margin=new Thickness(0);DockPanel.SetDock(clearCache,Dock.Right);cacheRow.Children.Add(clearCache);
+   panel=leftPanel;
+   var cacheRow=new DockPanel{Margin=new Thickness(0,8,0,0)};
+   var clearCache=d.Btn("Очистить кэш миниатюр",()=>{});clearCache.Margin=new Thickness(0);clearCache.Padding=new Thickness(10,7,10,7);DockPanel.SetDock(clearCache,Dock.Right);cacheRow.Children.Add(clearCache);
    var cacheSize=new TextBlock{Text="Кэш миниатюр: …",VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,8,0)};cacheRow.Children.Add(cacheSize);panel.Children.Add(cacheRow);
    bool settingsClosed=false,readingSize=false;
    Action updateCacheSize=async()=>{
@@ -183,7 +214,7 @@ namespace GameClips {
     catch(Exception ex){if(!settingsClosed)cacheSize.Text="Не удалось очистить кэш";Core.Log("Очистка кэша: "+ex.Message);}
     finally{if(settingsClosed){cachePaused=false;Previews();}else{clearCache.IsEnabled=true;updateCacheSize();}}
    };
-   var footer=new DockPanel{Margin=new Thickness(0,20,0,0),LastChildFill=false};panel.Children.Add(footer);
+   var footer=new DockPanel{Margin=new Thickness(0,12,0,0),LastChildFill=false};Grid.SetRow(footer,2);layout.Children.Add(footer);
    var journal=d.Btn("Журнал",()=>Process.Start("explorer.exe",Core.Quote(Core.Data)));journal.Margin=new Thickness(0);
    DockPanel.SetDock(journal,Dock.Right);footer.Children.Add(journal);
    var line=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(line,Dock.Left);footer.Children.Add(line);
@@ -196,17 +227,16 @@ namespace GameClips {
      File.WriteAllLines(prefs,new[]{repo,auto.ToString(),Core.Fast.ToString(),codec.ToString(),cq.ToString(),preset.ToString(),min.ToString(),mode.ToString(),ps[1].ToString(),qs[1].ToString(),ps[2].ToString(),qs[2].ToString(),((int)performance).ToString(),automaticGaming.ToString(),String.Join(";",games)});
      ApplyPerformance();RefreshPerformance();
      if(apply.IsChecked==true){
-      var targets=Files();panel.IsEnabled=false;Job profile;
-      try{profile=await ResolveProfile(CancellationToken.None);}finally{panel.IsEnabled=true;}
+      var targets=Files();layout.IsEnabled=false;Job profile;
+      try{profile=await ResolveProfile(CancellationToken.None);}finally{layout.IsEnabled=true;}
       if(settingsClosed)return;
       foreach(var j in targets.Where(j=>q.Jobs.Contains(j)&&Eligible(j)&&j!=activeJob))Assign(j,profile);
      }
      Save();Render();d.Close();
     }catch(Exception ex){MessageBox.Show(this,ex.Message);}
    },true));line.Children.Add(d.Btn("Отмена",d.Close));
-   d.Content=null;
    var overlay=new Grid{Background=Paint("#73050914")};
-   var card=new Border{CornerRadius=new CornerRadius(19),Width=510,MaxHeight=Math.Max(200,ActualHeight-50),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Child=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
+   var card=new Border{CornerRadius=new CornerRadius(19),MaxWidth=1020,Margin=new Thickness(22),HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Center,Child=layout};
    card.SetResourceReference(Border.BackgroundProperty,"card");
    overlay.Children.Add(card);var shell=(Grid)root.Parent;shell.Children.Add(overlay);System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(overlay,true);
    root.Effect=new System.Windows.Media.Effects.BlurEffect{Radius=6};root.IsEnabled=false;
@@ -227,7 +257,7 @@ namespace GameClips {
     if(!busy)feedback.Text="Проверяю GitHub Releases…";
     ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
     using(var web=new WebClient()){
-     web.Headers["User-Agent"]="ComprClip/0.7.2";
+     web.Headers["User-Agent"]="ComprClip/0.7.3";
      var json=await web.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/"+source+"/releases/latest"));
      if(!IsVisible||busy||playingPreview)return;
      var release=Core.Dict(new JavaScriptSerializer().DeserializeObject(json));
@@ -244,7 +274,7 @@ namespace GameClips {
      if(busy||playingPreview)return;downloading=true;Buttons();progress.Set(0,true);
      file=Path.Combine(Path.GetTempPath(),"ComprClip-"+Guid.NewGuid().ToString("N")+".exe");
      web.DownloadProgressChanged+=(s,e)=>{if(IsVisible&&downloading){feedback.Text="Загрузка "+e.ProgressPercentage+"%";progress.Set(e.ProgressPercentage*.95);}};
-     web.Headers["User-Agent"]="ComprClip/0.7.2";
+     web.Headers["User-Agent"]="ComprClip/0.7.3";
      await web.DownloadFileTaskAsync(new Uri("https://github.com/"+source+"/releases/download/"+Uri.EscapeDataString(tag)+"/ComprClip-Setup.exe"),file);
      feedback.Text="Проверка загруженного обновления…";progress.Set(97);
      string hash=await Task.Run(()=>Core.Hash(file,CancellationToken.None));

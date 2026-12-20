@@ -15,6 +15,9 @@ namespace GameClips {
   }
   public static bool Waiting(WorkMode mode,bool game,uint idleMs){return mode==WorkMode.IdleOnly&&(game||idleMs<120000);}
   public static int SpeedGroup(WorkMode mode){return mode==WorkMode.IdleOnly?0:(int)mode;}
+  // Readrate is an input option which cannot change on a running FFmpeg instance.
+  // Switching either direction requires a new process; idle wait also cancels it.
+  public static bool NeedsRestart(WorkMode attempt,WorkMode requested,bool waiting){return waiting||SpeedGroup(attempt)!=SpeedGroup(requested);}
   public static int Rate(WorkMode mode){return mode==WorkMode.Balanced?2:mode==WorkMode.Gaming?1:0;}
   public static List<string> PaceArgs(IEnumerable<string> args,WorkMode mode){
    var result=args.ToList();int rate=Rate(mode),input=result.IndexOf("-i");
@@ -49,7 +52,8 @@ namespace GameClips {
   [DllImport("kernel32.dll")] static extern bool SetThreadPriority(IntPtr thread,int priority);
   public static void ApplyPriority(Process process){
    try{if(current==WorkMode.Gaming)process.PriorityClass=ProcessPriorityClass.Idle;
-    else if(current==WorkMode.Balanced)process.PriorityClass=ProcessPriorityClass.BelowNormal;}catch{}
+    else if(current==WorkMode.Balanced)process.PriorityClass=ProcessPriorityClass.BelowNormal;
+    else process.PriorityClass=ProcessPriorityClass.Normal;}catch{}
   }
  }
  public sealed class ActivitySample {
@@ -67,7 +71,7 @@ namespace GameClips {
   [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr window);
   [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window,uint flags);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr monitor,ref MonitorInfo info);
-  static readonly HashSet<string> NotGames=new HashSet<string>(new[]{"ComprClip","explorer","dwm","SearchHost","ShellExperienceHost","StartMenuExperienceHost","chrome","msedge","firefox","opera","opera_gx","browser","brave","vivaldi","vlc","mpv","wmplayer","Video.UI","ApplicationFrameHost","Photos","Microsoft.Photos","obs64","discord","steam","steamwebhelper","EpicGamesLauncher","Cavey","Cavey Player"},StringComparer.OrdinalIgnoreCase);
+  static readonly HashSet<string> NotGames=new HashSet<string>(new[]{"ComprClip","ffmpeg","ffprobe","ffplay","conhost","OpenConsole","explorer","dwm","SearchHost","ShellExperienceHost","StartMenuExperienceHost","chrome","msedge","firefox","opera","opera_gx","browser","brave","vivaldi","vlc","mpv","wmplayer","Video.UI","ApplicationFrameHost","Photos","Microsoft.Photos","obs64","discord","steam","steamwebhelper","EpicGamesLauncher","Cavey","Cavey Player"},StringComparer.OrdinalIgnoreCase);
   public static ActivitySample Sample(string[] names,int previousPid=0,long previousStarted=0){
    var result=new ActivitySample();
    try{

@@ -21,11 +21,12 @@ namespace GameClips {
  public partial class MainForm:Ui {
   [STAThread] public static void Main(){
    try{
+    try{WindowsIdentity.Initialize();}catch(Exception e){Core.Log("AppUserModelID: "+e.Message);}
     using(var guard=new Mutex(false,@"Local\ComprClip")){
      bool acquired;
      try{acquired=guard.WaitOne(0);}catch(AbandonedMutexException){acquired=true;}
      if(!acquired){MessageBox.Show("ComprClip уже открыт или обновляется.");return;}
-     try{new Application().Run(new MainForm());}finally{guard.ReleaseMutex();}
+     try{new Application{ShutdownMode=ShutdownMode.OnMainWindowClose}.Run(new MainForm());}finally{guard.ReleaseMutex();}
     }
    }catch(Exception e){Core.Log(e.ToString());MessageBox.Show(e.ToString(),"ComprClip");}
   }
@@ -50,7 +51,7 @@ namespace GameClips {
    effectivePerformance=PerformancePolicy.Effective(performance,automaticGaming,game);
    bool waiting=PerformancePolicy.Waiting(effectivePerformance,game,activity.Idle);
    performanceWaiting=waiting;
-   if(performanceAttempt!=null&&!performanceAttempt.IsCancellationRequested&&(waiting||PerformancePolicy.Rate(effectivePerformance)>0&&PerformancePolicy.SpeedGroup(effectivePerformance)>PerformancePolicy.SpeedGroup(attemptMode))){
+   if(performanceAttempt!=null&&!performanceAttempt.IsCancellationRequested&&PerformancePolicy.NeedsRestart(attemptMode,effectivePerformance,waiting)){
     Core.Log("Смена режима производительности: "+effectivePerformance+"; повтор текущего задания");
     performanceAttempt.Cancel();
    }
@@ -59,7 +60,7 @@ namespace GameClips {
    if(status!=null){
     string label=effectivePerformance==WorkMode.Maximum?"Максимум":effectivePerformance==WorkMode.Balanced?"Баланс":effectivePerformance==WorkMode.Gaming?"Игровой":"Простой";
     status.Text="Режим: "+label+(waiting?" (ожидание)":automaticGaming&&effectivePerformance==WorkMode.Gaming&&performance!=WorkMode.Gaming?" (авто)":"");
-    status.ToolTip=performanceAttempt!=null&&attemptMode!=effectivePerformance?"Текущий клип продолжает работу в ранее заданном режиме; новый будет применён к следующему клипу.":"Текущий режим нагрузки. Параметры качества не изменяются.";
+    status.ToolTip=performanceAttempt!=null&&performanceAttempt.IsCancellationRequested?"Текущий незавершённый клип будет перезапущен в выбранном режиме.":"Текущий режим нагрузки. Параметры качества не изменяются.";
    }
   }
   async void RefreshPerformance(){
@@ -122,7 +123,7 @@ namespace GameClips {
   void Error(string s){MessageBox.Show(this,s,"ComprClip",MessageBoxButton.OK,MessageBoxImage.Warning);}
   void Save(){Core.Save(q);}
   public MainForm(){
-   Title="ComprClip 0.7.2";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
+   Title="ComprClip 0.7.3";ShowInTaskbar=true;Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
    SourceInitialized+=(s,e)=>ApplyMinimumSize();LocationChanged+=(s,e)=>ApplyMinimumSize();
    using(var stream=Resource("Main"))root=(Grid)XamlReader.Load(stream);var shell=new Grid();shell.Children.Add(root);Content=shell;
    Get<Image>("Logo").Source=Icon;
@@ -517,7 +518,7 @@ namespace GameClips {
        // Retain that file on disk and give the new job a unique output name.
        j.Id=Guid.NewGuid().ToString("N");j.Source=dst;j.Output=null;j.SourceHash=null;j.OutputHash=null;j.Before=bytes;j.After=0;j.Backup=null;j.Target=null;j.Duration=duration;j.State="Ожидает";j.Note="Клип обрезан";ForgetPicture(j);RequestCacheSweep();trimmed=true;
        Save();
-      }){Owner=this}.ShowDialog();
+      }){Owner=this,ShowInTaskbar=false}.ShowDialog();
      }finally{watching=null;playingPreview=false;Buttons();if(trimmed){Render();Previews();}}
     }
    }catch(Exception e){Error(e.Message);}
@@ -669,7 +670,7 @@ namespace GameClips {
    if(stateFilter!=null){if(dragStart==null)Render();else filterRefresh=true;}else{foreach(var r in tree.SelectMany(x=>x.Walk(false)))if(r.J==j||r.Folder)r.Refresh();Stats();}
   }
   Ui Dialog(string title,out StackPanel panel){
-   var d=new Ui{Title=title,Owner=this,Width=510,SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+   var d=new Ui{Title=title,Owner=this,ShowInTaskbar=false,Width=510,SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterOwner};
    d.Content=panel=new StackPanel{Margin=new Thickness(26)};
    var head=new TextBlock{Text=title,FontSize=23,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,16)};panel.Children.Add(head);if(title!="Настройки")d.Drag(head);
    d.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape)d.Close();};return d;

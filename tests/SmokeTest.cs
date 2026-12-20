@@ -22,6 +22,7 @@ class SmokeTest {
   File.WriteAllLines(Path.Combine(Core.Data,"settings.ini"),new[]{"Infiresu/ComprClip","False","True","0","22","6","15"});
   var q=new QueueData();q.Roots.Add(Core.Data);
   for(int i=1;i<=3;i++)q.Jobs.Add(new Job{Id="test"+i,Source=Path.Combine(Core.Data,"clip"+i+".mp4"),State="Ожидает",Before=10*i,Duration=i,Codec="HEVC",CQ=22});Core.Save(q);
+  WindowsIdentity.Initialize();if(WindowsIdentity.Current()!=WindowsIdentity.AppId)throw new Exception("Taskbar application identity missing");
   var app=new Application();var w=new MainForm();
   w.ContentRendered+=(s,e)=>{
    var range=new TrimTimeline();range.Reset(10000,5000);range.SetBoundary(true,2500);range.SetBoundary(false,7500);
@@ -177,21 +178,48 @@ class SmokeTest {
    typeof(MainForm).GetMethod("Preferences",flags).Invoke(w,null);
    var overlay=(Grid)shell.Children[shell.Children.Count-1];
    var card=(Border)overlay.Children[0];
-   var panel=(StackPanel)((ScrollViewer)card.Child).Content;
+   w.UpdateLayout();
+   var layout=(Grid)card.Child;
+   var scroll=layout.Children.OfType<ScrollViewer>().Single();
+   var columns=(Grid)scroll.Content;
+   var panel=columns.Children.OfType<StackPanel>().Single(x=>Grid.GetColumn(x)==0);
+   var right=columns.Children.OfType<StackPanel>().Single(x=>Grid.GetColumn(x)==2);
    var children=panel.Children.Cast<UIElement>().ToArray();
-   if(!(children[1] is Button)||(string)((Button)children[1]).Content!="Проверить обновления"||!(children[2] is CheckBox)||(string)((CheckBox)children[2]).Content!="Проверять обновления при запуске")throw new Exception("Update controls not grouped");
+   if(!(children[0] is Button)||(string)((Button)children[0]).Content!="Проверить обновления"||!(children[1] is CheckBox)||(string)((CheckBox)children[1]).Content!="Проверять обновления при запуске")throw new Exception("Update controls not grouped");
    var headings=children.OfType<TextBlock>().Where(t=>t.Text=="Внешний вид"||t.Text=="Кодировка").ToArray();
-   if(headings.Length!=2||headings[0].Text!="Внешний вид"||headings[1].Text!="Кодировка"||Array.IndexOf(children,headings[0])!=3)throw new Exception("Settings headings missing");
+   if(headings.Length!=2||headings[0].Text!="Внешний вид"||headings[1].Text!="Кодировка"||Array.IndexOf(children,headings[0])!=2)throw new Exception("Settings headings missing");
    var apply=children.OfType<CheckBox>().Single(b=>(string)b.Content=="Применить к выделенным ожидающим клипам");
    if(Array.IndexOf(children,apply)<=Array.IndexOf(children,headings[1]))throw new Exception("Apply settings outside encoding group");
-   var footer=children.Last() as DockPanel;
-   if(footer==null||footer.Children.Count!=2)throw new Exception("Settings footer missing");
+   if(((TextBlock)right.Children[0]).Text!="Производительность")throw new Exception("Performance category not in right column");
+   var autoGameRow=right.Children.OfType<DockPanel>().Single();
+   var mark=autoGameRow.Children.OfType<Border>().Single();
+   var tip=mark.ToolTip as ToolTip;
+   if(((TextBlock)mark.Child).Text!="?"||tip==null||!((TextBlock)tip.Content).Text.Contains("Steam/Epic")||autoGameRow.Children.OfType<CheckBox>().Count()!=1)throw new Exception("Game mode tooltip missing");
+   if(right.Children.OfType<TextBlock>().Any(x=>x.Text.Contains("Steam/Epic")))throw new Exception("Long game description still visible");
+   var footer=layout.Children.OfType<DockPanel>().Single();
+   if(footer==null||footer.Children.Count!=2||Grid.GetRow(footer)!=2||layout.RowDefinitions[2].Height!=GridLength.Auto)throw new Exception("Settings footer is not fixed outside scroll area");
+   if(card.ActualWidth<=card.ActualHeight||footer.TranslatePoint(new Point(0,footer.ActualHeight),card).Y>card.ActualHeight+1)throw new Exception("Settings card or footer clipped");
    var journal=footer.Children[0] as Button;var actions=footer.Children[1] as StackPanel;
    if(journal==null||(string)journal.Content!="Журнал"||DockPanel.GetDock(journal)!=Dock.Right||actions==null||actions.Children.Count!=2||DockPanel.GetDock(actions)!=Dock.Left)throw new Exception("Journal and save/cancel not on same row");
-   if((string)((Button)actions.Children[0]).Content!="Сохранить"||(string)((Button)actions.Children[1]).Content!="Отмена")throw new Exception("Settings actions missing");
+   if((string)((Button)actions.Children[0]).Content!="Сохранить"||(string)((Button)actions.Children[1]).Content!="Отмена"||!w.ShowInTaskbar)throw new Exception("Settings actions or main taskbar identity missing");
    ((Button)actions.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    if(shell.Children.Count!=1)throw new Exception("Settings overlay not closed");
-   Console.WriteLine("Passed: settings category order, updates checkbox and right-aligned journal");
+   Console.WriteLine("Passed: two-column settings, game help on hover, fixed footer, main window taskbar");
+   // Exercise the real automatic-switch controller, not only the pure policy.
+   var attemptField=typeof(MainForm).GetField("performanceAttempt",flags);
+   var modeField=typeof(MainForm).GetField("performance",flags);
+   var attemptModeField=typeof(MainForm).GetField("attemptMode",flags);
+   var applyPerformance=typeof(MainForm).GetMethod("ApplyPerformance",flags);
+   foreach(var pair in new[]{Tuple.Create(WorkMode.Gaming,WorkMode.Maximum),Tuple.Create(WorkMode.Maximum,WorkMode.Gaming),Tuple.Create(WorkMode.Gaming,WorkMode.Balanced),Tuple.Create(WorkMode.Balanced,WorkMode.Maximum),Tuple.Create(WorkMode.Maximum,WorkMode.Maximum)}){
+    using(var attempt=new System.Threading.CancellationTokenSource()){
+     attemptField.SetValue(w,attempt);attemptModeField.SetValue(w,pair.Item1);modeField.SetValue(w,pair.Item2);
+     applyPerformance.Invoke(w,null);
+     if(attempt.IsCancellationRequested!=(pair.Item1!=pair.Item2))throw new Exception("Active attempt did not follow new mode: "+pair);
+     attemptField.SetValue(w,null);
+    }
+   }
+   modeField.SetValue(w,WorkMode.Maximum);applyPerformance.Invoke(w,null);
+   Console.WriteLine("Passed: current attempt restarts both when entering and leaving game mode");
    w.Close();
   };app.Run(w);
  }

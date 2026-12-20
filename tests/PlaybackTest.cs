@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Linq;
+using System.Diagnostics;
 using GameClips;
 class PlaybackTest{
  static void Require(bool ok,string message){if(!ok)throw new Exception(message);}
@@ -19,7 +20,35 @@ class PlaybackTest{
    Require(result.SequenceEqual(command),"Quality flags changed with performance mode");
   }
  }
+ static void TestWorkerParent(string source,string pidfile){
+  Core.Tools();
+  using(var lifetime=new WorkerLifetime())
+  using(var child=Process.Start(new ProcessStartInfo(Core.FFmpeg,Core.Args(new[]{"-nostdin","-v","error","-readrate","1","-i",source,"-f","null","-" })){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden})){
+   lifetime.Attach(child);
+   File.WriteAllText(pidfile+".tmp",child.Id.ToString());File.Move(pidfile+".tmp",pidfile);
+   child.WaitForExit();
+  }
+ }
+ static void TestCrashCleanup(string source){
+  string pidfile=Path.GetFullPath("worker-"+Guid.NewGuid().ToString("N")+".pid");
+  using(var parent=Process.Start(new ProcessStartInfo(typeof(PlaybackTest).Assembly.Location,Core.Args(new[]{"--worker-parent",source,pidfile})){UseShellExecute=false,CreateNoWindow=true})){
+   try{
+    Wait(()=>File.Exists(pidfile)||parent.HasExited,"Child worker not started");
+    Require(File.Exists(pidfile),"Job object parent failed before creating child");
+    using(var child=Process.GetProcessById(Int32.Parse(File.ReadAllText(pidfile)))){
+     Require(!child.HasExited&&child.MainWindowHandle==IntPtr.Zero,"Worker is not running invisibly");
+     parent.Kill();Require(parent.WaitForExit(5000),"Test parent not terminated");
+     Require(child.WaitForExit(7000),"FFmpeg survived parent process termination");
+    }
+   }finally{
+    try{if(!parent.HasExited)parent.Kill();}catch{}
+    File.Delete(pidfile);File.Delete(pidfile+".tmp");
+   }
+  }
+  Console.WriteLine("Passed: hidden FFmpeg terminated by Windows when owning process was killed");
+ }
  [STAThread] static void Main(string[] args){
+  if(args.Length==3&&args[0]=="--worker-parent"){TestWorkerParent(args[1],args[2]);return;}
   Core.Tools();
   var ct=CancellationToken.None;
   var media=Core.Probe(args[0],ct);
@@ -36,6 +65,8 @@ class PlaybackTest{
    Require(help.Contains("-preset")&&(engine!="amf"||help.Contains("-qp_i")),"Missing encoder options for "+engine+format);
   }
   TestPacing(legacy);
+  Require(PerformancePolicy.NeedsRestart(WorkMode.Gaming,WorkMode.Maximum,false)&&PerformancePolicy.NeedsRestart(WorkMode.Maximum,WorkMode.Gaming,false)&&PerformancePolicy.NeedsRestart(WorkMode.Balanced,WorkMode.Maximum,false)&&!PerformancePolicy.NeedsRestart(WorkMode.Gaming,WorkMode.Gaming,false)&&!PerformancePolicy.NeedsRestart(WorkMode.Maximum,WorkMode.IdleOnly,false)&&PerformancePolicy.NeedsRestart(WorkMode.Maximum,WorkMode.IdleOnly,true),"Bidirectional mode switching policy");
+  TestCrashCleanup(Path.GetFullPath(args[0]));
   Require(PerformancePolicy.Effective(WorkMode.Maximum,true,true)==WorkMode.Gaming&&PerformancePolicy.Effective(WorkMode.Balanced,true,false)==WorkMode.Balanced&&PerformancePolicy.Effective(WorkMode.IdleOnly,true,true)==WorkMode.IdleOnly,"Automatic mode selection");
   Require(PerformancePolicy.Waiting(WorkMode.IdleOnly,false,119999)&&!PerformancePolicy.Waiting(WorkMode.IdleOnly,false,120000)&&PerformancePolicy.Waiting(WorkMode.IdleOnly,true,999999)&&!PerformancePolicy.Waiting(WorkMode.Gaming,true,0),"Idle policy");
   Require(PerformancePolicy.GameNames("Game.exe;game; second.exe").SequenceEqual(new[]{"Game","second"}),"Executable parsing");

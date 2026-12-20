@@ -182,13 +182,14 @@ namespace GameClips {
    cancel.ThrowIfCancellationRequested();
    string cmd=Args(args);if(logCommand)Log(Path.GetFileName(exe)+" "+cmd);
    var stdout=new StringBuilder();var stderr=new StringBuilder();
+   using(var lifetime=new WorkerLifetime())
    using(var p=new Process()){
-    p.StartInfo=new ProcessStartInfo(exe,cmd){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
+    p.StartInfo=new ProcessStartInfo(exe,cmd){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
     p.OutputDataReceived+=(s,e)=>{if(e.Data!=null){lock(stdout){stdout.AppendLine(e.Data);}if(progress!=null)progress(e.Data);}};
     p.ErrorDataReceived+=(s,e)=>{if(e.Data!=null){lock(stderr){if(stderr.Length<1000000)stderr.AppendLine(e.Data);}}};
     if(!p.Start())throw new IOException("Не удалось запустить "+exe);
-    PerformancePolicy.ApplyPriority(p);p.BeginOutputReadLine();p.BeginErrorReadLine();
-    using(cancel.Register(()=>{try{if(!p.HasExited)p.Kill();}catch{}})){p.WaitForExit();p.WaitForExit();}
+    lifetime.Attach(p);PerformancePolicy.ApplyPriority(p);try{p.StandardInput.Close();}catch(IOException){}p.BeginOutputReadLine();p.BeginErrorReadLine();
+    using(cancel.Register(()=>lifetime.Stop(p))){p.WaitForExit();p.WaitForExit();}
     cancel.ThrowIfCancellationRequested();
     if(stderr.Length>0&&logCommand)Log(stderr.ToString().Trim());
     if(p.ExitCode!=0)throw new IOException(Path.GetFileName(exe)+" завершился с кодом "+p.ExitCode+": "+stderr.ToString().Trim());

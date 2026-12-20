@@ -9,7 +9,7 @@ using System.Windows.Controls;
 using System.Threading.Tasks;
 using System.Threading;
 using Microsoft.Win32;
-[assembly:AssemblyVersion("0.7.2.0")]
+[assembly:AssemblyVersion("0.7.3.0")]
 class Setup:Ui {
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","ComprClip");
  static string app=Path.Combine(root,"app");
@@ -26,7 +26,7 @@ class Setup:Ui {
  bool running;
  Setup(string[] args){
   bool updating=args.Length==2&&args[0]=="/update";
-  Width=535;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;Title="ComprClip 0.7.2";
+  Width=535;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;Title="ComprClip 0.7.3";
   var panel=new StackPanel{Margin=new Thickness(34,16,34,34)};Content=panel;
   var head=new DockPanel{Background=Paint("Transparent"),Height=76};panel.Children.Add(head);
   var close=Btn("✕",Close);close.VerticalAlignment=VerticalAlignment.Top;close.Margin=new Thickness(0);
@@ -40,10 +40,10 @@ class Setup:Ui {
   message.Text="Удалить ComprClip? Клипы, очередь, настройки и системные кодеки сохранятся.";
 #else
   string label=updating?"Обновить":"Установить";
-  message.Text="Версия 0.7.2    /    Windows x64    /    NVIDIA · AMD · Intel\n\nFFmpeg и видеоплеер входят в комплект. Ярлык появится в меню «Пуск».\n"+app;
+  message.Text="Версия 0.7.3    /    Windows x64    /    NVIDIA · AMD · Intel\n\nFFmpeg и видеоплеер входят в комплект. Ярлык появится в меню «Пуск».\n"+app;
   var launch=new CheckBox{Content="Запустить после установки",IsChecked=true,Margin=new Thickness(0,0,0,13)};
   var store=new CheckBox{Content="Открыть HEVC в Microsoft Store для системного плеера"};
-  launch.SetResourceReference(CheckBox.ForegroundProperty,"fg");store.SetResourceReference(CheckBox.ForegroundProperty,"fg");if(!updating){panel.Children.Add(launch);panel.Children.Add(store);}else message.Text="Обновление ComprClip до версии 0.7.2.\nОчередь, клипы и настройки сохранятся.";
+  launch.SetResourceReference(CheckBox.ForegroundProperty,"fg");store.SetResourceReference(CheckBox.ForegroundProperty,"fg");if(!updating){panel.Children.Add(launch);panel.Children.Add(store);}else message.Text="Обновление ComprClip до версии 0.7.3.\nОчередь, клипы и настройки сохранятся.";
 #endif
   var track=new SmoothProgress{Margin=new Thickness(0,22,0,22)};panel.Children.Add(track);
   var actions=new StackPanel{Orientation=Orientation.Horizontal};panel.Children.Add(actions);
@@ -95,13 +95,15 @@ class Setup:Ui {
     using(var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))InstallFiles.Replace(app,data,status,progress:progress);
     string exe=Path.Combine(app,"ComprClip.exe");
     using(var reg=Registry.CurrentUser.CreateSubKey(key)){
-     reg.SetValue("DisplayName","ComprClip");reg.SetValue("DisplayVersion","0.7.2");
+     reg.SetValue("DisplayName","ComprClip");reg.SetValue("DisplayVersion","0.7.3");
      reg.SetValue("DisplayIcon",exe);reg.SetValue("InstallLocation",app);
      reg.SetValue("UninstallString","\""+Path.Combine(app,"Uninstall.exe")+"\"");
     }
     Directory.CreateDirectory(Path.GetDirectoryName(link));
     dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-    dynamic shortcut=shell.CreateShortcut(link);shortcut.TargetPath=exe;shortcut.WorkingDirectory=app;shortcut.IconLocation=exe+",0";shortcut.Save();progress(100);
+    dynamic shortcut=shell.CreateShortcut(link);shortcut.TargetPath=exe;shortcut.WorkingDirectory=app;shortcut.IconLocation=exe+",0";shortcut.Save();
+    try{WindowsIdentity.SetShortcutId(link);}catch(Exception ex){InstallFiles.Log("AppUserModelID ярлыка: "+ex.Message);}
+    progress(100);
 #endif
     }finally{guard.ReleaseMutex();}
    }
