@@ -107,14 +107,14 @@ namespace GameClips {
    defaultColor.Click+=(s,e)=>{accent="Windows";wheel.SetColor(AccentColor(accent));sync();showColor();applyAppearance();};
    showColor();colorRow.Children.Add(colorButton);panel.Children.Add(colorRow);panel.Children.Add(palette);
    select("Кодек",new[]{"HEVC - поддерживается Adobe","AV1 - не поддерживается Adobe (только DaVinci Resolve)"},c,x=>c=x);
-   int choice=mode,index=choice==0?detected:choice-1;
+   int engineChoice=mode,profileIndex=engineChoice==0?detected:engineChoice-1;
    var ps=(int[])presets.Clone();var qs=(int[])levels.Clone();ps[0]=preset;qs[0]=cq;
    Action refreshProfile=null;
-   select("Энкодер",new[]{"Автоматически",names[0],names[1],names[2]},choice,x=>{choice=x;index=x==0?detected:x-1;refreshProfile();});
+   select("Энкодер",new[]{"Автоматически",names[0],names[1],names[2]},engineChoice,x=>{engineChoice=x;profileIndex=x==0?detected:x-1;refreshProfile();});
    var profileButton=d.Btn("",()=>{});panel.Children.Add(profileButton);
    BindDropDown(profileButton,()=>{
     var menu=Menu();menu.PlacementTarget=profileButton;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
-    for(int i=0;i<options[index].Length;i++){int n=i;Item(menu,options[index][i],()=>{ps[index]=n;refreshProfile();});}return menu;
+    for(int i=0;i<options[profileIndex].Length;i++){int n=i;Item(menu,options[profileIndex][i],()=>{ps[profileIndex]=n;refreshProfile();});}return menu;
    });
    Func<string,int,int,int,Slider> slide=(label,low,high,val)=>{
     var text=new TextBlock{Text=label+val,Margin=new Thickness(0,10,0,4)};panel.Children.Add(text);
@@ -123,11 +123,11 @@ namespace GameClips {
    };
    var qualityLabel=new TextBlock{Margin=new Thickness(0,8,0,4)};panel.Children.Add(qualityLabel);
    var quality=new Slider{Minimum=1,Maximum=35,TickFrequency=1,IsSnapToTickEnabled=true};Follow(quality);panel.Children.Add(quality);
-   Action showQuality=()=>qualityLabel.Text="Качество "+new[]{"CQ","QP","ICQ"}[index]+"     "+qs[index];
-   quality.ValueChanged+=(sender,args)=>{qs[index]=(int)quality.Value;showQuality();};var saving=slide("Минимальная экономия, %     ",15,95,min);
+   Action showQuality=()=>qualityLabel.Text="Качество "+new[]{"CQ","QP","ICQ"}[profileIndex]+"     "+qs[profileIndex];
+   quality.ValueChanged+=(sender,args)=>{qs[profileIndex]=(int)quality.Value;showQuality();};var saving=slide("Минимальная экономия, %     ",15,95,min);
    Func<string,bool,CheckBox> check=(s,x)=>{var b=new CheckBox{Content=s,IsChecked=x,Margin=new Thickness(0,10,0,5)};b.SetResourceReference(CheckBox.ForegroundProperty,"fg");panel.Children.Add(b);return b;};
    var fast=check("Быстрый NVENC  •  один проход",Core.Fast);var updates=check("Проверять обновления при запуске",auto);
-   refreshProfile=()=>{DropLabel(profileButton,names[index]+"   •   "+options[index][ps[index]]);quality.Value=qs[index];showQuality();fast.Visibility=index==0?Visibility.Visible:Visibility.Collapsed;};
+   refreshProfile=()=>{DropLabel(profileButton,names[profileIndex]+"   •   "+options[profileIndex][ps[profileIndex]]);quality.Value=qs[profileIndex];showQuality();fast.Visibility=profileIndex==0?Visibility.Visible:Visibility.Collapsed;};
    refreshProfile();
    var apply=check("Применить к выделенным ожидающим клипам",false);
    var cacheRow=new DockPanel{Margin=new Thickness(0,14,0,0)};
@@ -155,7 +155,7 @@ namespace GameClips {
    line.Children.Add(d.Btn("Сохранить",async()=>{
     try{
      persistAppearance();
-     mode=choice;presets=ps;levels=qs;codec=c;preset=ps[0];cq=qs[0];min=(int)saving.Value;auto=updates.IsChecked==true;Core.Fast=fast.IsChecked==true;
+     mode=engineChoice;presets=ps;levels=qs;codec=c;preset=ps[0];cq=qs[0];min=(int)saving.Value;auto=updates.IsChecked==true;Core.Fast=fast.IsChecked==true;
      File.WriteAllLines(prefs,new[]{repo,auto.ToString(),Core.Fast.ToString(),codec.ToString(),cq.ToString(),preset.ToString(),min.ToString(),mode.ToString(),ps[1].ToString(),qs[1].ToString(),ps[2].ToString(),qs[2].ToString()});
      if(apply.IsChecked==true){
       var targets=Files();panel.IsEnabled=false;Job profile;
