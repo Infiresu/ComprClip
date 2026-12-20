@@ -12,6 +12,7 @@ using System.Text.RegularExpressions;
 
 namespace GameClips {
  public class Job {
+  public string Engine{get;set;}
   public string Id {get;set;} public string Source {get;set;} public string Output {get;set;}
   public string Codec {get;set;} public string Preset {get;set;} public int CQ {get;set;} public int MinSaving {get;set;}
   public bool Test {get;set;} public string State {get;set;} public string Note {get;set;}
@@ -21,12 +22,13 @@ namespace GameClips {
   public double Duration {get;set;}
  }
  public class CompressionSample {
+  public string Engine{get;set;}
   public string Id{get;set;} public string Codec{get;set;} public string Preset{get;set;}
   public int CQ{get;set;} public bool Fast{get;set;}
   public long Before{get;set;} public long After{get;set;}
   public double Duration{get;set;} public double Seconds{get;set;}
   public static CompressionSample From(Job j,double seconds,bool fast){
-   return new CompressionSample{Id=j.Id,Codec=j.Codec,Preset=j.Preset,CQ=j.CQ,Fast=fast,Before=j.Before,After=j.After,Duration=j.Duration,Seconds=seconds};
+   return new CompressionSample{Engine=j.Engine,Id=j.Id,Codec=j.Codec,Preset=j.Preset,CQ=j.CQ,Fast=fast,Before=j.Before,After=j.After,Duration=j.Duration,Seconds=seconds};
   }
  }
  public class QueueData { public List<string> Roots {get;set;} public List<Job> Jobs {get;set;}
@@ -82,7 +84,7 @@ namespace GameClips {
   public int Remaining;
   static bool Pending(Job j){return j.State=="Ожидает"||j.State=="Ошибка"||j.State=="Обработка";}
   static List<CompressionSample> Comparable(IEnumerable<CompressionSample> history,Job j,bool fast){
-   var same=history.Where(x=>x.Codec==j.Codec).ToList();
+   var same=history.Where(x=>(x.Engine??"nvenc")==(j.Engine??"nvenc")&&x.Codec==j.Codec).ToList();
    var exact=same.Where(x=>x.CQ==j.CQ&&x.Preset==j.Preset&&x.Fast==fast).ToList();
    var quality=same.Where(x=>x.CQ==j.CQ).ToList();
    return exact.Count>0?exact:quality.Count>0?quality:same;
@@ -103,7 +105,7 @@ namespace GameClips {
      if(known<=0)result.SizeKnown=false;else result.Bytes+=known;continue;
     }
     result.Remaining++;
-    string key=j.Codec+"|"+j.CQ+"|"+j.Preset+"|"+fast;
+    string key=(j.Engine??"nvenc")+"|"+j.Codec+"|"+j.CQ+"|"+j.Preset+"|"+fast;
     List<CompressionSample> ratios;if(!ratioCache.TryGetValue(key,out ratios))ratioCache[key]=ratios=Comparable(sizes,j,fast);
     if(before<=0||ratios.Count==0)result.SizeKnown=false;
     else{
@@ -237,6 +239,28 @@ namespace GameClips {
   }
   public const string ClockFilter="settb=1/90000,setpts='if(eq(N,0),PTS,max(PTS,PREV_OUTPTS+1))'";
   public static volatile bool Fast=true;
+  public static string Metric(Job j){return j.Engine=="amf"?"QP":j.Engine=="qsv"?"ICQ":"CQ";}
+  public static string[] Hardware(Job j,bool ten){
+   string q=j.CQ.ToString(),pix=ten?"p010le":"nv12";
+   string name=(j.Codec=="AV1"?"av1_":"hevc_")+j.Engine;
+   if(j.Engine=="qsv")return new[]{"-c:v",name,"-preset",j.Preset,"-global_quality",q,"-pix_fmt",pix};
+   if(j.Engine!="amf")throw new IOException("Неизвестный энкодер");
+   var a=new List<string>{"-c:v",name,"-preset",j.Preset,"-rc","cqp","-qp_i",q,"-qp_p",q,"-pix_fmt",pix};
+   if(j.Codec=="AV1")a.AddRange(new[]{"-qp_b",q});
+   return a.ToArray();
+  }
+  static readonly System.Collections.Concurrent.ConcurrentDictionary<string,bool> verified=new System.Collections.Concurrent.ConcurrentDictionary<string,bool>();
+  public static bool Supports(Job j,CancellationToken cancel){
+   var opts=j.Engine=="nvenc"?new[]{"-c:v",j.Codec=="AV1"?"av1_nvenc":"hevc_nvenc","-preset",j.Preset,"-cq",j.CQ.ToString()}:Hardware(j,false);
+   string key=Args(opts);if(verified.ContainsKey(key))return true;
+   using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancel)){
+    deadline.CancelAfter(8000);
+    try{
+     Run(FFmpeg,new[]{"-nostdin","-v","error","-f","lavfi","-i","color=size=1280x720:rate=30:duration=0.2"}.Concat(opts).Concat(new[]{"-frames:v","3","-f","null","-"}),deadline.Token);
+     verified[key]=true;return true;
+    }catch(Exception e){cancel.ThrowIfCancellationRequested();Log("Проверка "+key+" "+e.Message);return false;}
+   }
+  }
   public static List<string> EncodeArgs(Job j,Media m,string dst,bool? fastOverride=null){
    bool fast=fastOverride??Fast;string pix=S(m.Video,"pix_fmt");bool ten=pix=="yuv420p10le"||pix=="p010le";
    var a=new List<string>{"-hide_banner","-v","warning","-xerror","-nostdin","-n","-noautorotate","-i",j.Source,
@@ -244,6 +268,10 @@ namespace GameClips {
     "-preset",j.Preset,"-tune","hq","-rc","vbr","-cq",j.CQ.ToString(),"-b:v","0","-multipass",fast?"disabled":"fullres",
     "-rc-lookahead",fast?"16":"32","-spatial-aq","1","-temporal-aq","1","-bf","3","-pix_fmt",ten?"p010le":"yuv420p",
     "-vf",ClockFilter,"-enc_time_base:v","1:90000","-video_track_timescale","90000","-fps_mode","passthrough"};
+   if((j.Engine??"nvenc")!="nvenc"){
+    int start=a.IndexOf("-c:v");a.RemoveRange(start,a.IndexOf("-vf")-start);
+    a.InsertRange(start,Hardware(j,ten));
+   }
    if(j.Codec=="HEVC"){a.AddRange(new[]{"-profile:v",ten?"main10":"main","-tag:v","hvc1"});}
    if(m.Rate>0&&m.Rate<241)a.AddRange(new[]{"-g",Math.Max(1,(int)Math.Round(m.Rate*2)).ToString()});
    foreach(string k in new[]{"color_range","color_space","color_transfer","color_primaries"}){
@@ -305,15 +333,15 @@ namespace GameClips {
     }
     int encoded=0,decoded=0;
     string ah=AudioHash(j.Source,m,c);
-    status("Кодирование "+j.Codec+" CQ "+j.CQ,5);ownPartial=true;
+    status("Кодирование "+(j.Engine??"nvenc")+" "+j.Codec+" "+Metric(j)+" "+j.CQ,5);ownPartial=true;
     var args=EncodeArgs(j,m,partial,fastOverride);
     Action<string> report=line=>{
      if(line.StartsWith("frame="))int.TryParse(line.Substring(6).Trim(),out encoded);
-     if(line.StartsWith("out_time_us=")){double t=Num(line.Substring(12))/1000000;status("Кодирование "+j.Codec+" CQ "+j.CQ,5+Math.Max(0,Math.Min(75,t/m.Duration*75)));}
+     if(line.StartsWith("out_time_us=")){double t=Num(line.Substring(12))/1000000;status("Кодирование "+(j.Engine??"nvenc")+" "+j.Codec+" "+Metric(j)+" "+j.CQ,5+Math.Max(0,Math.Min(75,t/m.Duration*75)));}
     };
     try{Run(FFmpeg,args,c,report);}
     catch(IOException err){
-     if(!err.Message.Contains("Non-monotonic DTS"))throw;
+     if(!args.Contains("-bf")||!err.Message.Contains("Non-monotonic DTS"))throw;
      c.ThrowIfCancellationRequested();File.Delete(partial);encoded=0;
      args[args.IndexOf("-bf")+1]="0";Log("Повтор без B-кадров после ошибки DTS");
      Run(FFmpeg,args,c,report);

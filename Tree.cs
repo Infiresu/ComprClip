@@ -21,7 +21,7 @@ namespace GameClips {
   public object Thumb{get;set;}
   public double Seconds{get{return Folder?Jobs.Sum(x=>x.Duration):J.Duration;}}
   public string Duration{get{var t=TimeSpan.FromSeconds(Seconds);return t.TotalSeconds>0?string.Format("{0:00}:{1:00}:{2:00}",(int)t.TotalHours,t.Minutes,t.Seconds):"—";}}
-  public string Codec{get{return Folder?Jobs.Count+" шт.":J.Codec+" / "+J.CQ+(J.Test?" • тест":"");}}
+  public string Codec{get{return Folder?Jobs.Count+" шт.":J.Codec+" / "+Core.Metric(J)+J.CQ+(J.Test?" • тест":"");}}
   public static string Size(long n){return n<=0?"—":n>=1073741824?(n/1073741824d).ToString("0.##")+" ГБ":(n/1048576d).ToString("0.##")+" МБ";}
   public long Bytes{get{return Folder?Jobs.Sum(j=>j.Before):J.Before;}}
   public long Result{get{return Folder?Jobs.Where(Done).Sum(j=>j.After):Done(J)?J.After:0;}}

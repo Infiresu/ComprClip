@@ -13,6 +13,19 @@ class PlaybackTest{
  [STAThread] static void Main(string[] args){
   Core.Tools();
   var ct=CancellationToken.None;
+  var media=Core.Probe(args[0],ct);
+  var job=new Job{Source=args[0],Codec="HEVC",CQ=22,Preset="p7"};
+  var legacy=Core.EncodeArgs(job,media,"test.mp4",true);
+  job.Engine="nvenc";
+  Require(legacy.SequenceEqual(Core.EncodeArgs(job,media,"test.mp4",true))&&legacy.Contains("hevc_nvenc")&&legacy.Contains("p7")&&legacy.Contains("22"),"Legacy profile changed");
+  foreach(string engine in new[]{"amf","qsv"})foreach(string format in new[]{"HEVC","AV1"}){
+   job.Engine=engine;job.Codec=format;job.Preset=engine=="amf"?"quality":"veryslow";
+   var cmd=Core.EncodeArgs(job,media,"test.mp4");
+   Require(cmd.Contains(format.ToLowerInvariant()+"_"+engine)&&cmd.Contains(engine=="amf"?"-qp_i":"-global_quality")&&!cmd.Contains("-multipass")&&!cmd.Contains("-cq"),"Wrong engine flags");
+   var help=Core.Run(Core.FFmpeg,new[]{"-hide_banner","-h","encoder="+format.ToLowerInvariant()+"_"+engine},ct);
+   Require(help.Contains("-preset")&&(engine!="amf"||help.Contains("-qp_i")),"Missing encoder options for "+engine+format);
+  }
+  Console.WriteLine("Passed: NVENC compatibility and FFmpeg AMF/QSV options");
   string thumbFile="thumb-fixture.mp4";
   File.Copy(args[0],thumbFile);
   var key=ThumbnailCache.Key(thumbFile);

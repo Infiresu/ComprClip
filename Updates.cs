@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
-[assembly:System.Reflection.AssemblyVersion("0.6.7.0")]
+[assembly:System.Reflection.AssemblyVersion("0.7.0.0")]
 namespace GameClips {
  public partial class MainForm {
   const string DefaultRepository = "Infiresu/ComprClip";
@@ -21,18 +21,39 @@ namespace GameClips {
   string repo=DefaultRepository;
   void LoadPrefs(){
    if(!File.Exists(prefs))return;
-   var a=File.ReadAllLines(prefs);if(a.Length!=7)return;
+   var a=File.ReadAllLines(prefs);if(a.Length<7)return;
    if(Regex.IsMatch(a[0],@"^[a-zA-Z0-9-]+/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$"))repo=a[0];
    auto=a[1]=="True";Core.Fast=a[2]=="True";int v;
    if(int.TryParse(a[3],out v)&&v>=0&&v<=1)codec=v;
    if(int.TryParse(a[4],out v)&&v>=1&&v<=35)cq=v;
    if(int.TryParse(a[5],out v)&&v>=0&&v<=6)preset=v;
    if(int.TryParse(a[6],out v)&&v>=15&&v<=95)min=v;
+   if(a.Length==12){
+    int n;if(int.TryParse(a[7],out n)&&n>=0&&n<=3)mode=n;
+    for(int i=1;i<=2;i++){
+     if(int.TryParse(a[6+i*2],out n)&&n>=0&&n<options[i].Length)presets[i]=n;
+     if(int.TryParse(a[7+i*2],out n)&&n>=1&&n<=35)levels[i]=n;
+    }
+   }
   }
-  void Apply(Job j){j.Codec=codec==0?"HEVC":"AV1";j.CQ=cq;j.Preset="p"+(preset+1);j.MinSaving=min;}
+  int mode,detected;
+  int[] presets={6,2,6},levels={22,22,22};
+  static readonly string[] engines={"nvenc","amf","qsv"},names={"NVIDIA NVENC","AMD AMF","Intel Quick Sync"};
+  static readonly string[][] options={new[]{"p1","p2","p3","p4","p5","p6","p7"},new[]{"speed","balanced","quality"},new[]{"veryfast","faster","fast","medium","slow","slower","veryslow"}};
+  static void Assign(Job j,Job profile){j.Engine=profile.Engine;j.Codec=profile.Codec;j.CQ=profile.CQ;j.Preset=profile.Preset;j.MinSaving=profile.MinSaving;}
+  async Task<Job> ResolveProfile(CancellationToken ct){
+   int choice=mode;presets[0]=preset;levels[0]=cq;
+   var candidates=Enumerable.Range(0,3).Select(i=>new Job{Engine=engines[i],Codec=codec==0?"HEVC":"AV1",CQ=levels[i],Preset=options[i][presets[i]],MinSaving=min}).ToArray();
+   for(int i=0;i<3;i++){
+    if(choice!=0&&choice!=i+1)continue;
+    var candidate=candidates[i];
+    if(await Task.Run(()=>Core.Supports(candidate,ct),ct)){detected=i;return candidate;}
+   }
+   throw new IOException("Не удалось запустить энкодер для "+candidates[0].Codec+". Проверьте драйвер, кодек и журнал.");
+  }
   void Preferences(){
    StackPanel panel;var d=Dialog("Настройки",out panel);
-   int c=codec,p=preset,theme=ThemeMode;
+   int c=codec,theme=ThemeMode;
    string accent=Accent;
    var appearanceTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(220)};
    bool appearanceDirty=false;
@@ -86,15 +107,28 @@ namespace GameClips {
    defaultColor.Click+=(s,e)=>{accent="Windows";wheel.SetColor(AccentColor(accent));sync();showColor();applyAppearance();};
    showColor();colorRow.Children.Add(colorButton);panel.Children.Add(colorRow);panel.Children.Add(palette);
    select("Кодек",new[]{"HEVC - поддерживается Adobe","AV1 - не поддерживается Adobe (только DaVinci Resolve)"},c,x=>c=x);
-   select("Пресет NVENC",new[]{"p1","p2","p3","p4","p5","p6","p7"},p,x=>p=x);
+   int choice=mode,index=choice==0?detected:choice-1;
+   var ps=(int[])presets.Clone();var qs=(int[])levels.Clone();ps[0]=preset;qs[0]=cq;
+   Action refreshProfile=null;
+   select("Энкодер",new[]{"Автоматически",names[0],names[1],names[2]},choice,x=>{choice=x;index=x==0?detected:x-1;refreshProfile();});
+   var profileButton=d.Btn("",()=>{});panel.Children.Add(profileButton);
+   BindDropDown(profileButton,()=>{
+    var menu=Menu();menu.PlacementTarget=profileButton;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
+    for(int i=0;i<options[index].Length;i++){int n=i;Item(menu,options[index][i],()=>{ps[index]=n;refreshProfile();});}return menu;
+   });
    Func<string,int,int,int,Slider> slide=(label,low,high,val)=>{
     var text=new TextBlock{Text=label+val,Margin=new Thickness(0,10,0,4)};panel.Children.Add(text);
     var slider=new Slider{Minimum=low,Maximum=high,Value=val,TickFrequency=1,IsSnapToTickEnabled=true};
     Follow(slider);slider.ValueChanged+=(s,e)=>text.Text=label+slider.Value;panel.Children.Add(slider);return slider;
    };
-   var quality=slide("Качество CQ     ",1,35,cq);var saving=slide("Минимальная экономия, %     ",15,95,min);
+   var qualityLabel=new TextBlock{Margin=new Thickness(0,8,0,4)};panel.Children.Add(qualityLabel);
+   var quality=new Slider{Minimum=1,Maximum=35,TickFrequency=1,IsSnapToTickEnabled=true};Follow(quality);panel.Children.Add(quality);
+   Action showQuality=()=>qualityLabel.Text="Качество "+new[]{"CQ","QP","ICQ"}[index]+"     "+qs[index];
+   quality.ValueChanged+=(sender,args)=>{qs[index]=(int)quality.Value;showQuality();};var saving=slide("Минимальная экономия, %     ",15,95,min);
    Func<string,bool,CheckBox> check=(s,x)=>{var b=new CheckBox{Content=s,IsChecked=x,Margin=new Thickness(0,10,0,5)};b.SetResourceReference(CheckBox.ForegroundProperty,"fg");panel.Children.Add(b);return b;};
    var fast=check("Быстрый NVENC  •  один проход",Core.Fast);var updates=check("Проверять обновления при запуске",auto);
+   refreshProfile=()=>{DropLabel(profileButton,names[index]+"   •   "+options[index][ps[index]]);quality.Value=qs[index];showQuality();fast.Visibility=index==0?Visibility.Visible:Visibility.Collapsed;};
+   refreshProfile();
    var apply=check("Применить к выделенным ожидающим клипам",false);
    var cacheRow=new DockPanel{Margin=new Thickness(0,14,0,0)};
    var clearCache=d.Btn("Очистить кэш миниатюр",()=>{});clearCache.Margin=new Thickness(0);DockPanel.SetDock(clearCache,Dock.Right);cacheRow.Children.Add(clearCache);
@@ -118,12 +152,17 @@ namespace GameClips {
    var line=new WrapPanel{Margin=new Thickness(0,18,0,12)};panel.Children.Add(line);
    line.Children.Add(d.Btn("Журнал",()=>Process.Start("explorer.exe",Core.Quote(Core.Data))));
    line=new WrapPanel();panel.Children.Add(line);
-   line.Children.Add(d.Btn("Сохранить",()=>{
+   line.Children.Add(d.Btn("Сохранить",async()=>{
     try{
      persistAppearance();
-     codec=c;preset=p;cq=(int)quality.Value;min=(int)saving.Value;auto=updates.IsChecked==true;Core.Fast=fast.IsChecked==true;
-     File.WriteAllLines(prefs,new[]{repo,auto.ToString(),Core.Fast.ToString(),codec.ToString(),cq.ToString(),preset.ToString(),min.ToString()});
-     if(apply.IsChecked==true)foreach(var j in Files().Where(j=>Eligible(j)&&j!=activeJob))Apply(j);
+     mode=choice;presets=ps;levels=qs;codec=c;preset=ps[0];cq=qs[0];min=(int)saving.Value;auto=updates.IsChecked==true;Core.Fast=fast.IsChecked==true;
+     File.WriteAllLines(prefs,new[]{repo,auto.ToString(),Core.Fast.ToString(),codec.ToString(),cq.ToString(),preset.ToString(),min.ToString(),mode.ToString(),ps[1].ToString(),qs[1].ToString(),ps[2].ToString(),qs[2].ToString()});
+     if(apply.IsChecked==true){
+      var targets=Files();panel.IsEnabled=false;Job profile;
+      try{profile=await ResolveProfile(CancellationToken.None);}finally{panel.IsEnabled=true;}
+      if(settingsClosed)return;
+      foreach(var j in targets.Where(j=>q.Jobs.Contains(j)&&Eligible(j)&&j!=activeJob))Assign(j,profile);
+     }
      Save();Render();d.Close();
     }catch(Exception ex){MessageBox.Show(this,ex.Message);}
    },true));line.Children.Add(d.Btn("Отмена",d.Close));
@@ -150,7 +189,7 @@ namespace GameClips {
     if(!busy)feedback.Text="Проверяю GitHub Releases…";
     ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
     using(var web=new WebClient()){
-     web.Headers["User-Agent"]="ComprClip/0.6.7";
+     web.Headers["User-Agent"]="ComprClip/0.7.0";
      var json=await web.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/"+source+"/releases/latest"));
      if(!IsVisible||busy||playingPreview)return;
      var release=Core.Dict(new JavaScriptSerializer().DeserializeObject(json));
@@ -167,7 +206,7 @@ namespace GameClips {
      if(busy||playingPreview)return;downloading=true;Buttons();progress.Set(0,true);
      file=Path.Combine(Path.GetTempPath(),"ComprClip-"+Guid.NewGuid().ToString("N")+".exe");
      web.DownloadProgressChanged+=(s,e)=>{if(IsVisible&&downloading){feedback.Text="Загрузка "+e.ProgressPercentage+"%";progress.Set(e.ProgressPercentage*.95);}};
-     web.Headers["User-Agent"]="ComprClip/0.6.7";
+     web.Headers["User-Agent"]="ComprClip/0.7.0";
      await web.DownloadFileTaskAsync(new Uri("https://github.com/"+source+"/releases/download/"+Uri.EscapeDataString(tag)+"/ComprClip-Setup.exe"),file);
      feedback.Text="Проверка загруженного обновления…";progress.Set(97);
      string hash=await Task.Run(()=>Core.Hash(file,CancellationToken.None));
