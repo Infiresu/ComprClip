@@ -3,7 +3,7 @@
  <DockPanel Margin="18,6,6,0" Height="42" Background="Transparent">
   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Name="WindowButtons"/>
   <StackPanel Name="TitleBar" Orientation="Horizontal" Background="Transparent">
-   <Image Width="26" Height="26" Name="Logo"/><TextBlock Margin="10,0" VerticalAlignment="Center" FontWeight="SemiBold">ComprClip <Run Foreground="{DynamicResource muted}">  0.6.4</Run></TextBlock>
+   <Image Width="26" Height="26" Name="Logo"/><TextBlock Margin="10,0" VerticalAlignment="Center" FontWeight="SemiBold">ComprClip <Run Foreground="{DynamicResource muted}">  0.6.5</Run></TextBlock>
   </StackPanel>
  </DockPanel>
  <DockPanel Grid.Row="1" Margin="26,16,19,15">
@@ -13,7 +13,7 @@
  <WrapPanel Name="Actions" Grid.Row="2" Margin="24,0,15,7"/>
  <Border Grid.Row="3" Margin="24,0" Background="{DynamicResource surface}" CornerRadius="18" BorderThickness="1" BorderBrush="{DynamicResource line}" Padding="8">
  <Grid>
- <DataGrid Name="List" AutoGenerateColumns="False" CanUserReorderColumns="False" CanUserAddRows="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="None" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource fg}" RowHeight="56" ColumnHeaderHeight="40" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.CacheLength="1,1" VirtualizingPanel.CacheLengthUnit="Page" EnableRowVirtualization="True" SelectionMode="Extended" SelectionUnit="FullRow">
+ <DataGrid Name="List" AutoGenerateColumns="False" CanUserReorderColumns="True" CanUserResizeColumns="True" HorizontalScrollBarVisibility="Auto" CanUserAddRows="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="None" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource fg}" RowHeight="56" ColumnHeaderHeight="40" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.CacheLength="1,1" VirtualizingPanel.CacheLengthUnit="Page" EnableRowVirtualization="True" SelectionMode="Extended" SelectionUnit="FullRow">
  <DataGrid.Resources>
  <Style TargetType="DataGridColumnHeader">
  <Setter Property="Background" Value="{DynamicResource card}"/><Setter Property="Foreground" Value="{DynamicResource muted}"/><Setter Property="Padding" Value="9,0"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Cursor" Value="Hand"/>
@@ -23,7 +23,7 @@
  <TextBlock Name="SortArrow" Text="▲" DockPanel.Dock="Right" FontSize="14" VerticalAlignment="Center" Margin="5,0,0,0" Visibility="Collapsed"/>
  <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
  </DockPanel>
- <Thumb Name="PART_LeftHeaderGripper" Width="6" HorizontalAlignment="Left" Cursor="SizeWE"><Thumb.Template><ControlTemplate><Border Background="Transparent"/></ControlTemplate></Thumb.Template></Thumb>
+ <Thumb Name="LeftResizeHandle" Width="6" HorizontalAlignment="Left" Cursor="SizeWE"><Thumb.Template><ControlTemplate><Border Background="Transparent"/></ControlTemplate></Thumb.Template></Thumb>
  <Thumb Name="PART_RightHeaderGripper" Width="6" HorizontalAlignment="Right" Cursor="SizeWE"><Thumb.Template><ControlTemplate><Border Background="Transparent"/></ControlTemplate></Thumb.Template></Thumb>
  </Grid>
  <ControlTemplate.Triggers>
@@ -44,7 +44,7 @@
  </Style>
  </DataGrid.Resources>
  <DataGrid.Columns>
- <DataGridTemplateColumn Header="Папка / клип" Width="2.6*" MinWidth="285" SortMemberPath="Name" CanUserSort="True">
+ <DataGridTemplateColumn Header="Папка / клип" Width="2.6*" MinWidth="235" SortMemberPath="Name" CanUserSort="True">
  <DataGridTemplateColumn.CellTemplate><DataTemplate>
  <DockPanel Margin="{Binding Indent}" ToolTip="{Binding FileName}">
  <Grid Width="29" VerticalAlignment="Stretch">
@@ -63,7 +63,7 @@
  </DataGridTemplateColumn>
  </DataGrid.Columns>
  </DataGrid>
- <StackPanel Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"><TextBlock FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center">Добавьте папку с клипами</TextBlock><TextBlock Foreground="{DynamicResource muted}" Margin="0,8">Перетащите её сюда или нажмите «+ Папка»</TextBlock></StackPanel>
+ <StackPanel Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"><TextBlock Name="EmptyTitle" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center">Добавьте папку с клипами</TextBlock><TextBlock Name="EmptyHint" Foreground="{DynamicResource muted}" Margin="0,8">Перетащите её сюда или нажмите «+ Папка»</TextBlock></StackPanel>
  </Grid></Border>
  <StackPanel Grid.Row="4" Margin="26,15,26,18"><Border Name="ProgressSlot" Height="6"/><Grid Margin="0,9,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
  <TextBlock TextTrimming="CharacterEllipsis" Name="Status" Foreground="{DynamicResource muted}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>

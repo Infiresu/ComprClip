@@ -5,6 +5,8 @@ using System.Diagnostics;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Threading;
@@ -38,7 +40,10 @@ namespace GameClips {
   double activeProgress;
   long activeBytes;
 
-  Button add,folder,all,run,free,del,stop,settings,scan;
+  Button add,folder,all,run,free,del,stop,settings,scan,filterButton;
+  string stateFilter;
+  readonly HashSet<string> filterFolded=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+  bool filterRefresh;
   bool busy,scanning,downloading,available,desc,multiSelect;
   string sort;
   CancellationTokenSource cancel,preview;
@@ -64,7 +69,8 @@ namespace GameClips {
   void Error(string s){MessageBox.Show(this,s,"ComprClip",MessageBoxButton.OK,MessageBoxImage.Warning);}
   void Save(){Core.Save(q);}
   public MainForm(){
-   Title="ComprClip 0.6.4";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
+   Title="ComprClip 0.6.5";Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
+   SourceInitialized+=(s,e)=>ApplyMinimumSize();LocationChanged+=(s,e)=>ApplyMinimumSize();
    using(var stream=Resource("Main"))root=(Grid)XamlReader.Load(stream);var shell=new Grid();shell.Children.Add(root);Content=shell;
    Get<Image>("Logo").Source=Icon;
    var w=Get<StackPanel>("WindowButtons").Children;
@@ -90,10 +96,20 @@ namespace GameClips {
    a.Add(free=Btn("Освободить место",()=>Work(Files(),true,true)));
    a.Add(del=Btn("Удалить",()=>Delete(Files())));del.SetResourceReference(Button.ForegroundProperty,"danger");
    a.Add(stop=Btn("Стоп",()=>cancel.Cancel()));
+   a.Add(filterButton=Btn("",()=>{}));DropLabel(filterButton,"Все клипы");
+   BindDropDown(filterButton,()=>{
+    var menu=Menu();
+    Item(menu,"Все клипы",()=>SetFilter(null,"Все клипы"));
+    Item(menu,"Заменён",()=>SetFilter("Заменён","Заменён"));
+    Item(menu,"Ошибки",()=>SetFilter("Ошибки","Ошибки"));
+    Item(menu,"Пропущен",()=>SetFilter("Пропуск","Пропущен"));return menu;
+   });
+   filterButton.ToolTip="Фильтр отображения. Общая очередь и её обработка не меняются.";
    grid.Tag=false;
    foreach(Button b in a)b.Margin=new Thickness(0,0,7,8);
-   Column("Длительность","Duration",120);Column("Кодек / CQ","Codec",107);Column("До","Before",92);Column("После","After",92);
-   Column("Экономия","Saving",105);Column("Состояние","State",135);Column("Детали","Note",185);
+   Column("Длительность","Duration",105);Column("Время сжатия","Estimate",117);Column("Кодек / CQ","Codec",100);Column("До","Before",85);Column("После","After",85);
+   Column("Экономия","Saving",90);Column("Состояние","State",115);Column("Детали","Note",140);
+   ConfigureColumnResize();LoadColumnLayout();
    grid.Sorting+=(s,e)=>{e.Handled=true;
     if(sort==e.Column.SortMemberPath&&desc){sort=null;desc=false;}
     else{desc=sort==e.Column.SortMemberPath;sort=e.Column.SortMemberPath;}
@@ -112,7 +128,7 @@ namespace GameClips {
     e.Handled=true;
     if(r.Folder&&(fold||e.ClickCount==2)){
      if(e.ClickCount==2&&fold)return;
-     if(!folded.Add(r.Dir))folded.Remove(r.Dir);Render();
+     var closing=stateFilter==null?folded:filterFolded;if(!closing.Add(r.Dir))closing.Remove(r.Dir);Render();
     }else if(!r.Folder&&choose){
      if(e.ClickCount==2)return;
      if(multiSelect)SelectRow(r,true,false);
@@ -137,7 +153,7 @@ namespace GameClips {
      if(Selected().Any(x=>!x.Folder))return;
      var dirs=Selected().Select(x=>x.Dir).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
      Item(m,"Показать в проводнике",()=>RevealFolders(dirs));
-     if(!busy&&!downloading&&DirectoryRow()!=null)Item(m,"Убрать из очереди",()=>Remove(r.Jobs,r));
+     if(!busy&&!downloading&&DirectoryRow()!=null&&stateFilter==null)Item(m,"Убрать из очереди",()=>Remove(r.Jobs,r));
     }
     else{
      if(jobs.Count!=Selected().Count)return;
@@ -152,9 +168,9 @@ namespace GameClips {
    };
    AllowDrop=true;Drop+=(s,e)=>{if(!busy&&!downloading&&e.Data.GetDataPresent(DataFormats.FileDrop))Scan(((string[])e.Data.GetData(DataFormats.FileDrop)).Where(Directory.Exists).ToArray());};
    Loaded+=(s,e)=>{Smooth();Render();Previews();if(auto)CheckRelease(true);};
-   estimateTimer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};estimateTimer.Tick+=(s,e)=>RefreshEstimate();
+   estimateTimer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};estimateTimer.Tick+=(s,e)=>{if(filterRefresh&&dragStart==null){filterRefresh=false;Render();}else RefreshEstimate();};
    Loaded+=(s,e)=>estimateTimer.Start();Closed+=(s,e)=>{estimateTimer.Stop();FinishDragSelection();};
-   Closing+=(s,e)=>{if(busy){e.Cancel=true;cancel.Cancel();feedback.Text="Остановка… После завершения закройте окно.";return;}if(preview!=null)preview.Cancel();try{Save();}catch(Exception ex){Error(ex.Message);}};
+   Closing+=(s,e)=>{if(busy){e.Cancel=true;cancel.Cancel();feedback.Text="Остановка… После завершения закройте окно.";return;}if(preview!=null)preview.Cancel();SaveColumnLayout();try{Save();}catch(Exception ex){Error(ex.Message);}};
    feedback.Text=available?"NVENC   •   Выберите клипы или папку. Для нескольких клипов используйте Ctrl или Shift.":"Не найдены FFmpeg и FFprobe. Переустановите программу.";
   }
   Button TitleButton(string glyph,string tooltip,Action action){
@@ -256,10 +272,67 @@ namespace GameClips {
   void Item(ContextMenu m,string label,Action act,bool enabled=true){
    var i=new MenuItem{Header=label,Style=(Style)Resources[typeof(MenuItem)],IsEnabled=enabled};i.Click+=(s,e)=>act();m.Items.Add(i);
   }
+  void SetFilter(string value,string label){
+   if(stateFilter!=value){stateFilter=value;filterFolded.Clear();}
+   DropLabel(filterButton,label);Render();
+  }
+  void ApplyMinimumSize(){
+   var source=PresentationSource.FromVisual(this);if(source==null||source.CompositionTarget==null)return;
+   var transform=source.CompositionTarget.TransformFromDevice;
+   var work=System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(this).Handle).WorkingArea;
+   double w=Math.Min(1336,work.Width)*transform.M11,h=Math.Min(829,work.Height)*transform.M22;
+   if(Math.Abs(MinWidth-w)>.1)MinWidth=w;if(Math.Abs(MinHeight-h)>.1)MinHeight=h;
+  }
+  readonly string columnLayout=Path.Combine(Core.Data,"table-layout-v2.ini");
+  void LoadColumnLayout(){
+   try{
+    if(!File.Exists(columnLayout))return;
+    var lines=File.ReadAllLines(columnLayout);
+    foreach(var line in lines){
+     var parts=line.Split('|');if(parts.Length!=3)continue;
+     var col=grid.Columns.FirstOrDefault(c=>c.SortMemberPath==parts[0]);double width;
+     if(col!=null&&Double.TryParse(parts[2],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out width)&&width>=col.MinWidth&&width<=5000)col.Width=new DataGridLength(width);
+    }
+    foreach(var line in lines.OrderBy(l=>{int i;var parts=l.Split('|');return parts.Length==3&&Int32.TryParse(parts[1],out i)?i:Int32.MaxValue;})){
+     var parts=line.Split('|');int index;
+     if(parts.Length==3&&Int32.TryParse(parts[1],out index)&&index>=0&&index<grid.Columns.Count){var col=grid.Columns.FirstOrDefault(c=>c.SortMemberPath==parts[0]);if(col!=null)col.DisplayIndex=index;}
+    }
+   }catch(Exception e){Core.Log(e.Message);}
+  }
+  void SaveColumnLayout(){
+   try{File.WriteAllLines(columnLayout,grid.Columns.OrderBy(c=>c.DisplayIndex).Select(c=>c.SortMemberPath+"|"+c.DisplayIndex+"|"+c.ActualWidth.ToString(System.Globalization.CultureInfo.InvariantCulture)));}catch(Exception e){Core.Log(e.Message);}
+  }
+  void ConfigureColumnResize(){
+   DataGridColumn target=null;DataGridColumn[] ordered=null;double[] widths=null;double start=0,offset=0,scale=1;
+   grid.AddHandler(Thumb.DragStartedEvent,new DragStartedEventHandler((s,e)=>{
+    var thumb=e.OriginalSource as Thumb;if(thumb==null||thumb.Name!="LeftResizeHandle")return;
+    var header=Ancestor<DataGridColumnHeader>(thumb);if(header==null||header.Column==null)return;
+    target=header.Column;ordered=grid.Columns.OrderBy(c=>c.DisplayIndex).ToArray();widths=ordered.Select(c=>c.ActualWidth).ToArray();
+    for(int i=0;i<ordered.Length;i++)ordered[i].Width=new DataGridLength(widths[i]);
+    var viewer=Child<ScrollViewer>(grid);offset=viewer==null?0:viewer.HorizontalOffset;
+    var source=PresentationSource.FromVisual(grid);scale=source==null?1:source.CompositionTarget.TransformFromDevice.M11;
+    start=System.Windows.Forms.Cursor.Position.X;e.Handled=true;
+   }),true);
+   grid.AddHandler(Thumb.DragDeltaEvent,new DragDeltaEventHandler((s,e)=>{
+    var thumb=e.OriginalSource as Thumb;if(target==null||thumb==null||thumb.Name!="LeftResizeHandle")return;
+    int index=Array.IndexOf(ordered,target);if(index<0)return;
+    double change=Math.Max(target.MinWidth-widths[index],Math.Min(4000-widths[index],(start-System.Windows.Forms.Cursor.Position.X)*scale));
+    var desired=(double[])widths.Clone();desired[index]+=change;
+    double remaining=change;
+    // Keep the right boundary stable by borrowing space from preceding columns.
+    // Once a neighbor reaches its minimum, continue with the next one.
+    if(change>0){for(int i=index-1;i>=0&&remaining>0;i--){double take=Math.Min(remaining,Math.Max(0,desired[i]-ordered[i].MinWidth));desired[i]-=take;remaining-=take;}}
+    else if(index>0){desired[index-1]-=change;remaining=0;}
+    for(int i=0;i<ordered.Length;i++)ordered[i].Width=new DataGridLength(desired[i]);
+    var viewer=Child<ScrollViewer>(grid);if(viewer!=null){grid.UpdateLayout();viewer.ScrollToHorizontalOffset(Math.Max(0,offset+remaining));}
+    e.Handled=true;
+   }),true);
+   grid.AddHandler(Thumb.DragCompletedEvent,new DragCompletedEventHandler((s,e)=>{if(target!=null){target=null;ordered=null;widths=null;e.Handled=true;}}),true);
+  }
   void Column(string label,string name,int width){
    var st=new Style(typeof(TextBlock));st.Setters.Add(new Setter(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis));
    st.Setters.Add(new Setter(ToolTipProperty,new Binding(name)));
-   grid.Columns.Add(new DataGridTextColumn{Header=label,Binding=new Binding(name),SortMemberPath=name,Width=width,ElementStyle=st});
+   grid.Columns.Add(new DataGridTextColumn{Header=label,Binding=new Binding(name),SortMemberPath=name,Width=width,MinWidth=65,ElementStyle=st});
   }
   void Smooth(){
    var viewer=Child<ScrollViewer>(grid);if(viewer==null)return;
@@ -284,7 +357,7 @@ namespace GameClips {
   void Render(){
    FinishDragSelection();
    var chosen=new HashSet<Job>(Files());var dirs=new HashSet<string>(Selected().Where(x=>x.Folder).Select(x=>x.Dir),StringComparer.OrdinalIgnoreCase);var anchor=selectionAnchor;
-   tree=Row.Build(q,folded,sort??"Name",desc);var rows=tree.SelectMany(x=>x.Walk(false)).ToList();
+   var estimates=CurrentEstimate();tree=Row.Build(q,stateFilter==null?folded:filterFolded,sort??"Name",desc,estimates.TimeByJob);var rows=tree.SelectMany(x=>x.Visible(stateFilter,filterFolded)).ToList();
    jobRows.Clear();dirRows.Clear();selectionAnchor=null;
    foreach(var r in tree.SelectMany(x=>x.Walk(true))){
     if(r.Folder)dirRows[r.Dir]=r;
@@ -295,16 +368,20 @@ namespace GameClips {
    foreach(var r in rows)if(r.Folder?dirs.Contains(r.Dir):chosen.Contains(r.J))grid.SelectedItems.Add(r);
    if(anchor!=null)selectionAnchor=rows.FirstOrDefault(r=>r.Folder==anchor.Folder&&(r.Folder?r.Dir==anchor.Dir:r.J==anchor.J));
    Get<StackPanel>("Empty").Visibility=rows.Count==0?Visibility.Visible:Visibility.Collapsed;
+   Get<TextBlock>("EmptyTitle").Text=stateFilter==null?"Добавьте папку с клипами":"Нет клипов с таким состоянием";
+   Get<TextBlock>("EmptyHint").Text=stateFilter==null?"Перетащите её сюда или нажмите «+ Папка»":"Выберите другой фильтр или «Все клипы»";
    Stats();Buttons();RefreshEstimate();
   }
   void Stats(){
    Get<TextBlock>("Summary").Text=string.Format("{0} клипов    •    Ожидают   {1}    •    К освобождению   {2}    •    Освобождено   {3}    •    Ошибки   {4}",q.Jobs.Count,q.Jobs.Count(j=>j.State=="Ожидает"),Savings("Готов"),Savings("Заменён"),q.Jobs.Count(j=>j.State=="Ошибка"||j.State=="Проверить замену"));
   }
+  QueueEstimate CurrentEstimate(){return QueueEstimate.Calculate(q,Core.Fast,activeJob,activeProgress,activeClock==null?0:activeClock.Elapsed.TotalSeconds,activeBytes);}
   void RefreshEstimate(){
-   var estimate=QueueEstimate.Calculate(q,Core.Fast,activeJob,activeProgress,activeClock==null?0:activeClock.Elapsed.TotalSeconds,activeBytes);
+   var estimate=CurrentEstimate();
+   if(tree!=null)foreach(var row in tree.SelectMany(r=>r.Walk(true)))row.SetEstimate(estimate.TimeByJob);
    var eta=Get<TextBlock>("Eta");var projected=Get<TextBlock>("ProjectedSize");
    eta.Text="Время: "+(estimate.Remaining==0?"—":estimate.TimeKnown?"≈ "+EstimateTime(estimate.Seconds):"нет данных");
-   projected.Text="Итог: "+(q.Jobs.Count==0?"—":estimate.SizeKnown?"≈ "+Row.Size((long)Math.Min(long.MaxValue/2.0,estimate.Bytes)):"нет данных");
+   projected.Text="Итог: "+(q.Jobs.Count==0?"—":(estimate.OriginalKnown?Row.Size((long)Math.Min(long.MaxValue/2.0,estimate.OriginalBytes)):"—")+" → "+(estimate.SizeKnown?"≈ "+Row.Size((long)Math.Min(long.MaxValue/2.0,estimate.Bytes)):"нет данных"));
   }
   static string EstimateTime(double seconds){
    if(seconds<60)return "< 1 мин";
@@ -435,7 +512,7 @@ namespace GameClips {
    }catch(OperationCanceledException){feedback.Text="Остановлено";}catch(Exception e){Core.Log(e.ToString());feedback.Text="Обработка остановлена";Error(e.Message);}finally{End();}
   }
   void UpdateRow(Job j){
-   foreach(var r in tree.SelectMany(x=>x.Walk(false)))if(r.J==j||r.Folder)r.Refresh();Stats();
+   if(stateFilter!=null){if(dragStart==null)Render();else filterRefresh=true;}else{foreach(var r in tree.SelectMany(x=>x.Walk(false)))if(r.J==j||r.Folder)r.Refresh();Stats();}
   }
   Ui Dialog(string title,out StackPanel panel){
    var d=new Ui{Title=title,Owner=this,Width=510,SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterOwner};

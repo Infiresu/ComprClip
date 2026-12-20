@@ -32,12 +32,32 @@ namespace GameClips {
   public string Saving{get{return Result==0?"—":Percent.ToString("0.#")+" %";}}
   public string State{get{return Folder?Jobs.Count(Done)+" / "+Jobs.Count:J.State;}}
   public string Note{get{return Folder?Dir:J.Note;}}
+  double eta=-2;
+  public string Estimate{get{
+   if(eta==-2)return "—";if(eta<0)return "нет данных";if(eta<60)return "< 1 мин";
+   long mins=(long)Math.Ceiling(Math.Min(1e9,eta)/60);
+   return mins>=60?(mins/60)+" ч "+(mins%60)+" мин":mins+" мин";
+  }}
+  public void SetEstimate(Dictionary<Job,double> times){
+   var pending=Folder?Jobs.Where(times.ContainsKey).Select(j=>times[j]).ToArray():times.ContainsKey(J)?new[]{times[J]}:new double[0];
+   double next=pending.Length==0?-2:pending.Any(x=>x<0)?-1:pending.Sum();
+   string old=Estimate;eta=next;if(old!=Estimate&&PropertyChanged!=null)PropertyChanged(this,new PropertyChangedEventArgs("Estimate"));
+  }
+  public static bool Matches(Job j,string filter){
+   return filter==null||filter=="Заменён"&&j.State=="Заменён"||filter=="Ошибки"&&(j.State=="Ошибка"||j.State=="Проверить замену")||filter=="Пропуск"&&j.State=="Пропуск";
+  }
+  public IEnumerable<Row> Visible(string filter,HashSet<string> filterFolded){
+   if(!Folder){if(Matches(J,filter))yield return this;yield break;}
+   if(filter!=null&&!Jobs.Any(j=>Matches(j,filter)))yield break;
+   yield return this;
+   if(filter==null?!Closed:!filterFolded.Contains(Dir))foreach(var row in Children)foreach(var sub in row.Visible(filter,filterFolded))yield return sub;
+  }
   public event PropertyChangedEventHandler PropertyChanged;
   public void Refresh(){if(PropertyChanged!=null)PropertyChanged(this,new PropertyChangedEventArgs(""));}
   public void RefreshPreview(){if(PropertyChanged!=null){PropertyChanged(this,new PropertyChangedEventArgs("Duration"));if(!Folder)PropertyChanged(this,new PropertyChangedEventArgs("Thumb"));}}
   IComparable Key(string key){
    switch(key){
-    case "Duration":return Seconds;case "Before":return Bytes;case "After":return Result;case "Saving":return Percent;
+    case "Estimate":return eta;case "Duration":return Seconds;case "Before":return Bytes;case "After":return Result;case "Saving":return Percent;
     case "Codec":return Folder?Jobs.Count.ToString("D9"):J.Codec+J.CQ.ToString("D2");
     case "State":return Folder?Jobs.Count(Done).ToString("D9"):State;
     case "Note":return Note;default:return Name;
@@ -50,7 +70,7 @@ namespace GameClips {
   public static bool Under(string path,string dir){
    return path.StartsWith(dir.TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
   }
-  public static List<Row> Build(QueueData q,HashSet<string> folded,string key,bool desc){
+  public static List<Row> Build(QueueData q,HashSet<string> folded,string key,bool desc,Dictionary<Job,double> times=null){
    var roots=new List<Row>();var dirs=new Dictionary<string,Row>(StringComparer.OrdinalIgnoreCase);
    foreach(var d in q.Roots.OrderBy(x=>x.Length)){
     if(!roots.Any(r=>Under(d,r.Dir))&&!dirs.ContainsKey(d)){
@@ -69,6 +89,7 @@ namespace GameClips {
     }
     r.Children.Add(new Row{J=j,Level=r.Level+1});
    }
+   if(times!=null)foreach(var row in roots.SelectMany(r=>r.Walk(true)))row.SetEstimate(times);
    // Cache the sort keys: encoding can update a Job while an interactive sort runs.
    var keys=key==null?null:roots.SelectMany(r=>r.Walk(true)).ToDictionary(r=>r,r=>r.Key(key));
    Comparison<Row> cmp=(a,b)=>a.Folder!=b.Folder?(a.Folder?-1:1):(desc?-1:1)*Comparer<IComparable>.Default.Compare(keys[a],keys[b]);

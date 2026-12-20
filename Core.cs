@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Security.Cryptography;
 using System.Web.Script.Serialization;
+using System.Text.RegularExpressions;
 
 namespace GameClips {
  public class Job {
@@ -30,10 +31,53 @@ namespace GameClips {
  }
  public class QueueData { public List<string> Roots {get;set;} public List<Job> Jobs {get;set;}
   public List<CompressionSample> History{get;set;}
+  public bool LogHistoryImported{get;set;}
   public QueueData(){Roots=new List<string>();Jobs=new List<Job>();History=new List<CompressionSample>();}
  }
+ public static class LogHistory {
+  // The legacy logger writes a fully quoted NVENC command and, at the end of
+  // each job, elapsed wall time and final state. A command alone is not proof of success.
+  public static int Import(QueueData q,IEnumerable<string> lines){
+   if(q.History==null)q.History=new List<CompressionSample>();
+   var existing=new HashSet<string>(q.History.Select(x=>x.Id),StringComparer.OrdinalIgnoreCase);
+   var jobs=q.Jobs.Where(j=>!j.Test&&(j.State=="Готов"||j.State=="Заменён")&&j.Before>0&&j.After>0).ToList();
+   var byId=jobs.Where(j=>!String.IsNullOrEmpty(j.Id)).GroupBy(j=>j.Id,StringComparer.OrdinalIgnoreCase).ToDictionary(g=>g.Key,g=>g.First(),StringComparer.OrdinalIgnoreCase);
+   string id=null,source=null,codec=null,preset=null;int cq=0;bool fast=false;DateTime started=DateTime.MinValue;
+   var imported=new Dictionary<string,CompressionSample>(StringComparer.OrdinalIgnoreCase);
+   foreach(string line in lines){
+    if(line.Length<21)continue;
+    DateTime stamp;if(!DateTime.TryParseExact(line.Substring(0,19),"yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture,DateTimeStyles.None,out stamp))continue;
+    string message=line.Substring(20);
+    if(message.StartsWith("ffmpeg.exe ",StringComparison.OrdinalIgnoreCase)){
+     var args=Regex.Matches(message,@"\x22([^\x22]*)\x22").Cast<Match>().Select(m=>m.Groups[1].Value).ToArray();
+     Func<string,string> arg=key=>{int i=Array.IndexOf(args,key);return i>=0&&i+1<args.Length?args[i+1]:null;};
+     string encoder=arg("-c:v");
+     if(encoder!="hevc_nvenc"&&encoder!="av1_nvenc")continue;
+     // Exclude the NVENC self-test and trim jobs.
+     var target=Regex.Match(args.LastOrDefault()??"",@"\.__gcc_(HEVC|AV1)_CQ\d+_([a-zA-Z0-9-]+)\.mp4(?:\.partial\.mp4)?$",RegexOptions.IgnoreCase);
+     if(!target.Success)continue;
+     id=target.Groups[2].Value;source=arg("-i");codec=encoder=="hevc_nvenc"?"HEVC":"AV1";preset=arg("-preset");Int32.TryParse(arg("-cq"),out cq);fast=arg("-multipass")=="disabled";started=stamp;
+    }else if(message.StartsWith("Время задания: ")){
+     var finish=Regex.Match(message,@"^Время задания: (.+?) / (.+?)\s*$");
+     TimeSpan elapsed;Job job;
+     if(id!=null&&finish.Success&&finish.Groups[2].Value=="Готов"&&TimeSpan.TryParse(finish.Groups[1].Value,CultureInfo.InvariantCulture,out elapsed)&&elapsed.TotalSeconds>0&&elapsed.TotalHours<48&&stamp>=started&&(stamp-started).TotalSeconds<=elapsed.TotalSeconds+3&&byId.TryGetValue(id,out job)&&!existing.Contains(id)&&String.Equals(job.Source,source,StringComparison.OrdinalIgnoreCase)&&job.Codec==codec&&job.CQ==cq){
+      var sample=CompressionSample.From(job,elapsed.TotalSeconds,fast);sample.Preset=preset??job.Preset;
+      imported[id]=sample;
+     }
+     id=null;source=null;started=DateTime.MinValue;
+    }
+   }
+   // Existing measured samples have precedence. Import at most the newest 150
+   // available legacy samples, then retain existing measurements.
+   var combined=imported.Values.Concat(q.History).ToList();
+   q.History=combined.Skip(Math.Max(0,combined.Count-150)).ToList();
+   return imported.Count;
+  }
+ }
  public sealed class QueueEstimate {
-  public double Seconds,Bytes;
+  public double Seconds,Bytes,OriginalBytes;
+  public bool OriginalKnown=true;
+  public Dictionary<Job,double> TimeByJob=new Dictionary<Job,double>();
   public bool TimeKnown=true,SizeKnown=true;
   public int Remaining;
   static bool Pending(Job j){return j.State=="Ожидает"||j.State=="Ошибка"||j.State=="Обработка";}
@@ -50,20 +94,23 @@ namespace GameClips {
    var recorded=new HashSet<string>(history.Select(x=>x.Id));
    var sizes=history.Concat(q.Jobs.Where(j=>!j.Test&&(j.State=="Готов"||j.State=="Заменён")&&j.Before>0&&j.After>0&&!recorded.Contains(j.Id)).Select(j=>CompressionSample.From(j,0,fast))).ToList();
    var timing=history.Where(x=>x.Seconds>0&&!Double.IsInfinity(x.Seconds)&&!Double.IsNaN(x.Seconds)).ToList();
+   var ratioCache=new Dictionary<string,List<CompressionSample>>();var timingCache=new Dictionary<string,List<CompressionSample>>();
    foreach(var j in q.Jobs.Where(j=>!j.Test)){
     long before=j==active?Math.Max(j.Before,activeBytes):j.Before;
+    if(before<=0)result.OriginalKnown=false;else result.OriginalBytes+=before;
     if(!Pending(j)){
      long known=(j.State=="Готов"||j.State=="Заменён")&&j.After>0?j.After:before;
      if(known<=0)result.SizeKnown=false;else result.Bytes+=known;continue;
     }
     result.Remaining++;
-    var ratios=Comparable(sizes,j,fast);
+    string key=j.Codec+"|"+j.CQ+"|"+j.Preset+"|"+fast;
+    List<CompressionSample> ratios;if(!ratioCache.TryGetValue(key,out ratios))ratioCache[key]=ratios=Comparable(sizes,j,fast);
     if(before<=0||ratios.Count==0)result.SizeKnown=false;
     else{
      double ratio=ratios.Sum(x=>(double)x.After)/ratios.Sum(x=>(double)x.Before);
      result.Bytes+=before*(ratio<=1-j.MinSaving/100.0?Math.Min(1,ratio):1);
     }
-    var samples=Comparable(timing,j,fast);
+    List<CompressionSample> samples;if(!timingCache.TryGetValue(key,out samples))timingCache[key]=samples=Comparable(timing,j,fast);
     double seconds=-1;
     var durationSamples=samples.Where(x=>x.Duration>0).ToList();
     if(j.Duration>0&&durationSamples.Count>0)seconds=j.Duration*durationSamples.Sum(x=>x.Seconds)/durationSamples.Sum(x=>x.Duration);
@@ -75,8 +122,8 @@ namespace GameClips {
       seconds=seconds<0?observed:.5*Math.Max(0,seconds-elapsed)+.5*observed;
      }else if(seconds>=0)seconds=Math.Max(0,seconds-elapsed);
     }
-    if(seconds<0||Double.IsNaN(seconds)||Double.IsInfinity(seconds))result.TimeKnown=false;
-    else result.Seconds+=seconds;
+    if(seconds<0||Double.IsNaN(seconds)||Double.IsInfinity(seconds)){result.TimeKnown=false;result.TimeByJob[j]=-1;}
+    else {result.Seconds+=seconds;result.TimeByJob[j]=seconds;}
    }
    return result;
   }
@@ -99,7 +146,17 @@ namespace GameClips {
   public static void Log(string s){lock(LogLock){try{File.AppendAllText(Path.Combine(Data,"compressor.log"),DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")+" "+s+Environment.NewLine,new UTF8Encoding(false));}catch{}}}
   public static QueueData Load(){
    if(!File.Exists(StatePath))return new QueueData();
-   return Json.Deserialize<QueueData>(File.ReadAllText(StatePath,Encoding.UTF8));
+   var q=Json.Deserialize<QueueData>(File.ReadAllText(StatePath,Encoding.UTF8));
+   if(!q.LogHistoryImported){
+    try{
+     string log=Path.Combine(Data,"compressor.log");
+     if(File.Exists(log)){
+      int count=LogHistory.Import(q,File.ReadLines(log,Encoding.UTF8));q.LogHistoryImported=true;
+      Save(q);Log("Импорт времени из журнала: "+count+" заданий");
+     }
+    }catch(Exception e){Log("Импорт истории: "+e.Message);}
+   }
+   return q;
   }
   public static void Save(QueueData q){
    string tmp=StatePath+".tmp";

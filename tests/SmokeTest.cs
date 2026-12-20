@@ -32,7 +32,7 @@ class SmokeTest {
    Console.WriteLine("Passed: unified trim boundaries and playhead");
    CaptionTest.Verify(w);
    var list=(DataGrid)((Grid)((Grid)w.Content).Children[0]).FindName("List");
-   if(list.Columns.Count!=8||list.Items.Count!=4)throw new Exception("Tree failed");
+   if(list.Columns.Count!=9||list.Items.Count!=4)throw new Exception("Tree failed");
    list.SelectedIndex=0;list.UpdateLayout();
    if(!((Row)list.SelectedItem).Folder)throw new Exception("Selection failed");
    var row=(DataGridRow)list.ItemContainerGenerator.ContainerFromIndex(0);
@@ -91,12 +91,29 @@ class SmokeTest {
    active.SetValue(w,null);busy.SetValue(w,false);
    var bar=(StackPanel)((Grid)((Grid)w.Content).Children[0]).FindName("WindowButtons");
    if(bar.Children.Count!=4||bar.Children.Cast<Button>().Any(b=>b.Width!=42||b.Height!=36))throw new Exception("Title controls uneven");
+   if(!list.CanUserReorderColumns||!list.Columns.Any(c=>c.SortMemberPath=="Estimate"))throw new Exception("Missing column controls");
+   var first=list.Columns[0];first.DisplayIndex=2;if(first.DisplayIndex!=2)throw new Exception("Column reorder failed");first.DisplayIndex=0;
+   var filterQueue=new QueueData();filterQueue.Roots.Add(Core.Data);
+   filterQueue.Jobs.Add(new Job{Id="f1",Source=Path.Combine(Core.Data,"one.mp4"),Output=Path.Combine(Core.Data,"one.mp4"),State="Заменён"});
+   filterQueue.Jobs.Add(new Job{Id="f2",Source=Path.Combine(Core.Data,"two.mp4"),State="Ошибка"});
+   filterQueue.Jobs.Add(new Job{Id="f3",Source=Path.Combine(Core.Data,"three.mp4"),State="Пропуск"});
+   var filterFolded=new System.Collections.Generic.HashSet<string>();
+   var filterTree=Row.Build(filterQueue,filterFolded,"Name",false);
+   foreach(string state in new[]{"Заменён","Ошибки","Пропуск"}){
+    var visible=filterTree.SelectMany(r=>r.Visible(state,filterFolded)).ToList();
+    if(visible.Count!=2||visible.Count(r=>!r.Folder)!=1||!Row.Matches(visible[1].J,state))throw new Exception("State filter failed: "+state);
+   }
+   if(filterTree.SelectMany(r=>r.Walk(true)).Count(r=>!r.Folder)!=3)throw new Exception("Filter changed queue");
+   Console.WriteLine("Passed: status filters and reorderable ETA column");
    var estimateQueue=new QueueData();
-   estimateQueue.Jobs.Add(new Job{Id="sample",Codec="HEVC",CQ=22,Preset="p7",Before=1000,After=500,Duration=10,State="Заменён"});
-   estimateQueue.History.Add(CompressionSample.From(estimateQueue.Jobs[0],20,true));
+   estimateQueue.Jobs.Add(new Job{Id="sample",Source=@"C:\clips\sample.mp4",Codec="HEVC",CQ=22,Preset="p7",Before=1000,After=500,Duration=10,State="Заменён"});
+   var logCommand="2026-12-19 17:00:00 ffmpeg.exe "+Core.Args(new[]{"-i",estimateQueue.Jobs[0].Source,"-c:v","hevc_nvenc","-preset","p7","-cq","22","-multipass","disabled",@"C:\clips\sample.__gcc_HEVC_CQ22_sample.mp4.partial.mp4"});
+   var lines=new[]{logCommand,"2026-12-19 17:00:20 Время задания: 00:00:20.0000000 / Ошибка",logCommand,"2026-12-19 17:00:20 Время задания: 00:00:20.0000000 / Готов"};
+   if(LogHistory.Import(estimateQueue,lines)!=1||estimateQueue.History.Count!=1||LogHistory.Import(estimateQueue,lines)!=0||estimateQueue.History[0].Seconds!=20)throw new Exception("Legacy log import failed");
+   Console.WriteLine("Passed: exact legacy log pairing, failed job rejection and deduplication");
    estimateQueue.Jobs.Add(new Job{Id="pending",Codec="HEVC",CQ=22,Preset="p7",Before=3000,Duration=15,State="Ожидает",MinSaving=15});
    var projection=QueueEstimate.Calculate(estimateQueue,true);
-   if(!projection.TimeKnown||!projection.SizeKnown||projection.Seconds!=30||projection.Bytes!=2000||projection.Remaining!=1)throw new Exception("Queue estimate incorrect");
+   if(!projection.TimeKnown||!projection.SizeKnown||projection.Seconds!=30||projection.Bytes!=2000||projection.OriginalBytes!=4000||projection.TimeByJob[estimateQueue.Jobs[1]]!=30||projection.Remaining!=1)throw new Exception("Queue estimate incorrect");
    estimateQueue.History.Clear();projection=QueueEstimate.Calculate(estimateQueue,true);
    if(projection.TimeKnown||!projection.SizeKnown||projection.Bytes!=2000)throw new Exception("Old queue estimate fallback incorrect");
    var wheel=new AccentWheel();wheel.SetColor(Color.FromRgb(64,128,255));var rgb=wheel.SelectedColor;
