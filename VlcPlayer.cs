@@ -11,6 +11,8 @@ namespace GameClips {
   const CallingConvention Call=CallingConvention.Cdecl;
   [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr LoadLibraryEx(string name,IntPtr file,uint flags);
   [DllImport(Dll,CallingConvention=Call)] static extern IntPtr libvlc_new(int argc,IntPtr argv);
+  [DllImport(Dll,CallingConvention=Call)] static extern void libvlc_retain(IntPtr instance);
+  [DllImport(Dll,CallingConvention=Call)] static extern void libvlc_media_add_option(IntPtr media,IntPtr option);
   [DllImport(Dll,CallingConvention=Call)] static extern void libvlc_release(IntPtr instance);
   [DllImport(Dll,CallingConvention=Call)] static extern IntPtr libvlc_media_new_path(IntPtr instance,IntPtr path);
   [DllImport(Dll,CallingConvention=Call)] static extern void libvlc_media_release(IntPtr media);
@@ -63,10 +65,8 @@ namespace GameClips {
    int len=0;while(len<4096&&Marshal.ReadByte(p,len)!=0)len++;
    byte[] bytes=new byte[len];Marshal.Copy(p,bytes,0,len);return Encoding.UTF8.GetString(bytes);
   }
-  static IntPtr CreateInstance(bool dummy,bool audioOnly,int ordinal){
-   var options=new List<string>{"--no-video-title-show","--no-osd","--no-sub-autodetect-file"};
-   if(audioOnly)options.Add("--no-video");
-   if(ordinal>=0)options.Add("--audio-track="+ordinal);
+  static IntPtr CreateInstance(bool dummy){
+   var options=new List<string>{"--ignore-config","--no-video-title-show","--no-osd","--no-sub-autodetect-file"};
    if(dummy)options.AddRange(new[]{"--vout=dummy","--aout=dummy","--avcodec-hw=none"});
    var ptrs=new List<IntPtr>();IntPtr argv=IntPtr.Zero;
    try{
@@ -75,18 +75,23 @@ namespace GameClips {
     return libvlc_new(ptrs.Count,argv);
    }finally{if(argv!=IntPtr.Zero)Marshal.FreeHGlobal(argv);foreach(var p in ptrs)Marshal.FreeHGlobal(p);}
   }
-  public VlcPlayer(string path,IntPtr hwnd,bool dummy=false,bool audioOnly=false,int ordinal=-1){
+  public VlcPlayer(string path,IntPtr hwnd,bool dummy=false,bool audioOnly=false,int ordinal=-1,VlcPlayer shared=null){
    Load();
    try{
-    instance=CreateInstance(dummy,audioOnly,ordinal);if(instance==IntPtr.Zero)throw new IOException("Не удалось запустить проигрыватель.");
+    instance=shared==null?CreateInstance(dummy):shared.instance;
+    if(shared!=null&&instance!=IntPtr.Zero)libvlc_retain(instance);if(instance==IntPtr.Zero)throw new IOException("Не удалось запустить проигрыватель.");
     IntPtr pp=Utf8(Path.GetFullPath(path)),media=IntPtr.Zero;
     try{media=libvlc_media_new_path(instance,pp);if(media==IntPtr.Zero)throw new IOException("Не удалось открыть видео.");
+     if(audioOnly)Option(media,":no-video");
+     if(ordinal>=0)Option(media,":audio-track="+ordinal);
+     if(dummy)Option(media,":avcodec-hw=none");
      player=libvlc_media_player_new_from_media(media);if(player==IntPtr.Zero)throw new IOException("Не удалось создать проигрыватель.");
     }finally{Marshal.FreeHGlobal(pp);if(media!=IntPtr.Zero)libvlc_media_release(media);}
     if(hwnd!=IntPtr.Zero)libvlc_media_player_set_hwnd(player,hwnd);
     libvlc_video_set_mouse_input(player,0);libvlc_video_set_key_input(player,0);
    }catch{Dispose();throw;}
   }
+  static void Option(IntPtr media,string value){var ptr=Utf8(value);try{libvlc_media_add_option(media,ptr);}finally{Marshal.FreeHGlobal(ptr);}}
   public int State{get{return libvlc_media_player_get_state(player);}}
   public long Duration{get{return libvlc_media_player_get_length(player);}}
   public long Time{get{return libvlc_media_player_get_time(player);}}

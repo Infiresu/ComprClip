@@ -19,7 +19,7 @@ namespace GameClips {
   readonly Slider timeline,volume,zoomSlider;
   readonly Button zoomButton;
   readonly Grid layout;
-  double zoom=1,appliedZoom=-1;
+  double zoom=1,appliedZoom=-1,videoAspect;
   long holdUntil;
   bool canSeek;
   readonly TextBlock time,status,volumeLabel;
@@ -127,6 +127,15 @@ namespace GameClips {
    vw=Math.Max(100,vw);
    Width=Math.Max(MinWidth,vw+chromeW);Height=Math.Max(MinHeight,vw/aspect+chromeH);
    Left=origin.X+(max.X-Width)/2;Top=origin.Y+(max.Y-Height)/2;
+   videoAspect=aspect;UpdateLayout();FitSurface();
+  }
+  void FitSurface(){
+   if(videoAspect<=0)return;
+   double aw=Math.Max(1,layout.ActualWidth),ah=Math.Max(1,layout.RowDefinitions[1].ActualHeight-16);
+   double w=Math.Min(aw,ah*videoAspect),h=w/videoAspect;
+   host.HorizontalAlignment=HorizontalAlignment.Center;host.VerticalAlignment=VerticalAlignment.Center;
+   if(Math.Abs(host.Width-w)>.5||double.IsNaN(host.Width))host.Width=w;
+   if(Math.Abs(host.Height-h)>.5||double.IsNaN(host.Height))host.Height=h;
   }
   public PreviewWindow(string file){
    path=file;Title=Path.GetFileName(file);
@@ -144,6 +153,7 @@ namespace GameClips {
    host=new WindowsFormsHost{Margin=new Thickness(0,6,0,10)};
    video=new System.Windows.Forms.Panel{BackColor=System.Drawing.Color.Black};
    host.Child=video;Grid.SetRow(host,1);layout.Children.Add(host);
+   layout.LayoutUpdated+=(s,e)=>FitSurface();
    var panel=new StackPanel();Grid.SetRow(panel,2);layout.Children.Add(panel);
    status=new TextBlock{Text="Открываем видео…",Margin=new Thickness(0,0,0,4)};
    status.SetResourceReference(TextBlock.ForegroundProperty,"muted");status.Height=21;panel.Children.Add(status);

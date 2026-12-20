@@ -33,9 +33,9 @@ class PlaybackTest{
   var before=Core.Hash(args[0],ct);
   using(var p=new LivePlayer(args[0],IntPtr.Zero,2,true)){
    p.Play();
-   Wait(()=>{p.Sync();return p.State==3&&p.AudioTrack==LivePlayer.AllTracks&&p.ActiveMixChannels==2;},"Both live audio tracks did not start");
+   try{Wait(()=>{p.Sync();return p.State==3&&p.AudioTrack==LivePlayer.AllTracks&&p.ActiveMixChannels==2;},"Both live audio tracks did not start");}catch{Console.WriteLine(p.Diagnostic);throw;}
    p.Seek(6000);
-   Wait(()=>{p.Sync();return p.Time>=5500&&p.ActiveMixChannels==2;},"Live audio did not synchronize after seek");
+   try{Wait(()=>{p.Sync();return p.Time>=5500&&p.ActiveMixChannels==2;},"Live audio did not synchronize after seek");}catch{Console.WriteLine(p.Diagnostic);throw;}
    p.Pause(true);
    Wait(()=>{p.Sync();return p.State==4;},"Live pause failed");
    p.Pause(false);
@@ -44,7 +44,7 @@ class PlaybackTest{
    Require(p.SetTrack(tracks[1].Id),"Live individual track failed");
    Wait(()=>p.AudioTrack==tracks[1].Id&&p.ActiveMixChannels==0,"Live individual track not selected");
    Require(p.SetTrack(LivePlayer.AllTracks),"Cannot return to all tracks");
-   Wait(()=>{p.Sync();return p.ActiveMixChannels==2;},"Could not restore live mix");
+   try{Wait(()=>{p.Sync();return p.ActiveMixChannels==2;},"Could not restore live mix");}catch{Console.WriteLine(p.Diagnostic);throw;}
   }
   Require(Core.Hash(args[0],ct)==before,"The original was modified");
   Console.WriteLine("Passed: live multi-track playback, seek, pause, track selection, original intact");
