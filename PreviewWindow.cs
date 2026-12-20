@@ -373,11 +373,11 @@ namespace GameClips {
    };
    Follow(zoomSlider);
    host.PreviewMouseWheel+=(s,e)=>{if(mouseHook==IntPtr.Zero){WheelZoom(e.Delta,System.Windows.Forms.Cursor.Position);e.Handled=true;}};
-   foreach(var panel in new[]{video,renderSurface}){
-    panel.MouseWheel+=(s,e)=>{if(mouseHook==IntPtr.Zero)WheelZoom(e.Delta,System.Windows.Forms.Cursor.Position);};
-    panel.MouseDown+=(s,e)=>{if(mouseHook==IntPtr.Zero&&e.Button==System.Windows.Forms.MouseButtons.Left&&crop.Zoom>1){panning=true;panPoint=panel.PointToScreen(e.Location);panel.Capture=true;}};
-    panel.MouseMove+=(s,e)=>{if(mouseHook==IntPtr.Zero&&panning){var p=panel.PointToScreen(e.Location);crop.Pan((p.X-panPoint.X)/Math.Max(1.0,video.Width),(p.Y-panPoint.Y)/Math.Max(1.0,video.Height));panPoint=p;QueueCrop();}};
-    panel.MouseUp+=(s,e)=>{if(mouseHook==IntPtr.Zero&&panning){panning=false;panel.Capture=false;}};
+   foreach(var nativePanel in new[]{video,renderSurface}){
+    nativePanel.MouseWheel+=(s,e)=>{if(mouseHook==IntPtr.Zero)WheelZoom(e.Delta,System.Windows.Forms.Cursor.Position);};
+    nativePanel.MouseDown+=(s,e)=>{if(mouseHook==IntPtr.Zero&&e.Button==System.Windows.Forms.MouseButtons.Left&&crop.Zoom>1){panning=true;panPoint=nativePanel.PointToScreen(e.Location);nativePanel.Capture=true;}};
+    nativePanel.MouseMove+=(s,e)=>{if(mouseHook==IntPtr.Zero&&panning){var p=nativePanel.PointToScreen(e.Location);crop.Pan((p.X-panPoint.X)/Math.Max(1.0,video.Width),(p.Y-panPoint.Y)/Math.Max(1.0,video.Height));panPoint=p;QueueCrop();}};
+    nativePanel.MouseUp+=(s,e)=>{if(mouseHook==IntPtr.Zero&&panning){panning=false;nativePanel.Capture=false;}};
    }
    ComponentDispatcher.ThreadFilterMessage+=WheelMessage;
    editor=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,2,0,7)};
