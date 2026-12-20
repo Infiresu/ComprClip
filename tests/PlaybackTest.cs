@@ -26,8 +26,25 @@ class PlaybackTest{
   Require(updated.Frame!=null&&!updated.FromCache,"Changed clip did not regenerate thumbnail");
   using(var cancelled=new CancellationTokenSource()){cancelled.Cancel();bool cancelledOk=false;try{ThumbnailCache.Load(thumbFile,0,cancelled.Token);}catch(OperationCanceledException){cancelledOk=true;}Require(cancelledOk,"Cancelled thumbnail was loaded");}
   Require(Core.Hash(thumbFile,ct)==Core.Hash(args[0],ct),"Thumbnail changed source bytes");
-  File.Delete(thumbFile);
-  Console.WriteLine("Passed: thumbnail extraction, persistent cache, changed-file invalidation, cancellation and source integrity");
+  string cacheDir=Path.Combine(Core.Data,"thumbnails-v1");
+  string oldCache=Path.Combine(cacheDir,key+".jpg"),newCache=Path.Combine(cacheDir,updated.CacheKey+".jpg");
+  Require(File.Exists(oldCache)&&File.Exists(newCache),"Missing cache files");
+  string otherFile="thumb-other.mp4";File.Copy(args[0],otherFile);
+  var other=ThumbnailCache.Load(otherFile,first.Duration,ct);
+  string otherCache=Path.Combine(cacheDir,other.CacheKey+".jpg");
+  string tempCache=Path.Combine(cacheDir,Guid.NewGuid().ToString("N")+".tmp.jpg");
+  string unrelated=Path.Combine(cacheDir,"user-file.jpg");
+  File.WriteAllText(tempCache,"stale");File.WriteAllText(unrelated,"do not delete");
+  ThumbnailCache.Prune(new[]{thumbFile,thumbFile,otherFile});
+  Require(!File.Exists(oldCache)&&!File.Exists(tempCache)&&File.Exists(newCache)&&File.Exists(otherCache)&&File.Exists(unrelated),"Cache pruning lost shared or unrelated files");
+  ThumbnailCache.Prune(new[]{thumbFile,thumbFile});
+  Require(!File.Exists(otherCache)&&File.Exists(newCache),"Removed clip cache not cleaned");
+  Require(ThumbnailCache.Size()==new FileInfo(newCache).Length,"Cache size not accurate");
+  ThumbnailCache.DeleteKey(updated.CacheKey);Require(!File.Exists(newCache),"Targeted cache invalidation failed");
+  ThumbnailCache.Load(thumbFile,first.Duration,ct);
+  ThumbnailCache.Clear();Require(ThumbnailCache.Size()==0&&!File.Exists(newCache)&&File.Exists(unrelated)&&File.Exists(thumbFile),"Cache clear was incomplete or unsafe");
+  File.Delete(unrelated);File.Delete(thumbFile);File.Delete(otherFile);
+  Console.WriteLine("Passed: thumbnail extraction, persistent cache, changed-file invalidation, cancellation, source integrity, orphan cleanup, shared cache retention, size and safe clear");
 
   PreviewWindow.Cut(args[0],"testcut.mp4",1100,3500,ct);
   Require(Core.Probe("testcut.mp4",ct).Audio.Count==2,"Trim lost tracks");

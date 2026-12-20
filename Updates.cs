@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
-[assembly:System.Reflection.AssemblyVersion("0.6.6.0")]
+[assembly:System.Reflection.AssemblyVersion("0.6.7.0")]
 namespace GameClips {
  public partial class MainForm {
   const string DefaultRepository = "Infiresu/ComprClip";
@@ -96,6 +96,25 @@ namespace GameClips {
    Func<string,bool,CheckBox> check=(s,x)=>{var b=new CheckBox{Content=s,IsChecked=x,Margin=new Thickness(0,10,0,5)};b.SetResourceReference(CheckBox.ForegroundProperty,"fg");panel.Children.Add(b);return b;};
    var fast=check("Быстрый NVENC  •  один проход",Core.Fast);var updates=check("Проверять обновления при запуске",auto);
    var apply=check("Применить к выделенным ожидающим клипам",false);
+   var cacheRow=new DockPanel{Margin=new Thickness(0,14,0,0)};
+   var clearCache=d.Btn("Очистить кэш миниатюр",()=>{});clearCache.Margin=new Thickness(0);DockPanel.SetDock(clearCache,Dock.Right);cacheRow.Children.Add(clearCache);
+   var cacheSize=new TextBlock{Text="Кэш миниатюр: …",VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,8,0)};cacheRow.Children.Add(cacheSize);panel.Children.Add(cacheRow);
+   bool settingsClosed=false,readingSize=false;
+   Action updateCacheSize=async()=>{
+    if(settingsClosed||readingSize||cacheClearing)return;readingSize=true;
+    try{long bytes=await Task.Run(()=>ThumbnailCache.Size());if(!settingsClosed)cacheSize.Text="Кэш миниатюр: "+(bytes==0?"0 Б":bytes<1048576?(bytes/1024d).ToString("0.#")+" КБ":Row.Size(bytes));}
+    catch(Exception){if(!settingsClosed)cacheSize.Text="Кэш миниатюр: недоступен";}
+    finally{readingSize=false;}
+   };
+   var cacheSizeTimer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
+   cacheSizeTimer.Tick+=(s,e)=>updateCacheSize();cacheSizeTimer.Start();updateCacheSize();
+   clearCache.Click+=async(s,e)=>{
+    if(cacheClearing)return;
+    clearCache.IsEnabled=false;cacheSize.Text="Очистка…";
+    try{await ClearThumbnailCache();if(!settingsClosed){cacheSize.Text="Кэш миниатюр: 0 Б";clearCache.ToolTip="Миниатюры будут созданы заново после закрытия настроек.";}}
+    catch(Exception ex){if(!settingsClosed)cacheSize.Text="Не удалось очистить кэш";Core.Log("Очистка кэша: "+ex.Message);}
+    finally{if(settingsClosed){cachePaused=false;Previews();}else{clearCache.IsEnabled=true;updateCacheSize();}}
+   };
    var line=new WrapPanel{Margin=new Thickness(0,18,0,12)};panel.Children.Add(line);
    line.Children.Add(d.Btn("Журнал",()=>Process.Start("explorer.exe",Core.Quote(Core.Data))));
    line=new WrapPanel();panel.Children.Add(line);
@@ -117,7 +136,7 @@ namespace GameClips {
    System.Windows.Input.KeyEventHandler escape=null;
    escape=(s,e)=>{if(e.Key==System.Windows.Input.Key.Escape)d.Close();};
    PreviewKeyDown+=escape;
-   d.Closed+=(s,e)=>{persistAppearance();PreviewKeyDown-=escape;root.Effect=null;root.IsEnabled=true;shell.Children.Remove(overlay);};
+   d.Closed+=(s,e)=>{settingsClosed=true;cacheSizeTimer.Stop();if(!cacheClearing){cachePaused=false;Previews();}persistAppearance();PreviewKeyDown-=escape;root.Effect=null;root.IsEnabled=true;shell.Children.Remove(overlay);};
    overlay.MouseLeftButtonDown+=(s,e)=>{if(e.OriginalSource==overlay)d.Close();};
   }
   async void CheckRelease(bool silent){
@@ -131,7 +150,7 @@ namespace GameClips {
     if(!busy)feedback.Text="Проверяю GitHub Releases…";
     ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
     using(var web=new WebClient()){
-     web.Headers["User-Agent"]="ComprClip/0.6.6";
+     web.Headers["User-Agent"]="ComprClip/0.6.7";
      var json=await web.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/"+source+"/releases/latest"));
      if(!IsVisible||busy||playingPreview)return;
      var release=Core.Dict(new JavaScriptSerializer().DeserializeObject(json));
@@ -148,7 +167,7 @@ namespace GameClips {
      if(busy||playingPreview)return;downloading=true;Buttons();progress.Set(0,true);
      file=Path.Combine(Path.GetTempPath(),"ComprClip-"+Guid.NewGuid().ToString("N")+".exe");
      web.DownloadProgressChanged+=(s,e)=>{if(IsVisible&&downloading){feedback.Text="Загрузка "+e.ProgressPercentage+"%";progress.Set(e.ProgressPercentage*.95);}};
-     web.Headers["User-Agent"]="ComprClip/0.6.6";
+     web.Headers["User-Agent"]="ComprClip/0.6.7";
      await web.DownloadFileTaskAsync(new Uri("https://github.com/"+source+"/releases/download/"+Uri.EscapeDataString(tag)+"/ComprClip-Setup.exe"),file);
      feedback.Text="Проверка загруженного обновления…";progress.Set(97);
      string hash=await Task.Run(()=>Core.Hash(file,CancellationToken.None));
