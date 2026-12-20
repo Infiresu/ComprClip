@@ -15,15 +15,10 @@ namespace GameClips {
   }
   public static bool Waiting(WorkMode mode,bool game,uint idleMs){return mode==WorkMode.IdleOnly&&(game||idleMs<120000);}
   public static int SpeedGroup(WorkMode mode){return mode==WorkMode.IdleOnly?0:(int)mode;}
-  // Readrate is an input option which cannot change on a running FFmpeg instance.
-  // Switching either direction requires a new process; idle wait also cancels it.
-  public static bool NeedsRestart(WorkMode attempt,WorkMode requested,bool waiting){return waiting||SpeedGroup(attempt)!=SpeedGroup(requested);}
+  // Three speed modes share a running encoder. Only idle-only waiting has
+  // the existing stop/retry semantics (no work while the user is active).
+  public static bool NeedsRestart(WorkMode attempt,WorkMode requested,bool waiting){return waiting;}
   public static int Rate(WorkMode mode){return mode==WorkMode.Balanced?2:mode==WorkMode.Gaming?1:0;}
-  public static List<string> PaceArgs(IEnumerable<string> args,WorkMode mode){
-   var result=args.ToList();int rate=Rate(mode),input=result.IndexOf("-i");
-   if(rate>0&&input>=0)result.InsertRange(input,new[]{"-readrate",rate.ToString(System.Globalization.CultureInfo.InvariantCulture)});
-   return result;
-  }
   public static string[] GameNames(string value){
    return (value??"").Split(new[]{';','\r','\n'},StringSplitOptions.RemoveEmptyEntries)
     .Select(x=>x.Trim().Trim('"')).Select(x=>{try{return Path.GetFileName(x);}catch{return "";}})
@@ -50,9 +45,10 @@ namespace GameClips {
   }
   [DllImport("kernel32.dll")] static extern IntPtr GetCurrentThread();
   [DllImport("kernel32.dll")] static extern bool SetThreadPriority(IntPtr thread,int priority);
-  public static void ApplyPriority(Process process){
-   try{if(current==WorkMode.Gaming)process.PriorityClass=ProcessPriorityClass.Idle;
-    else if(current==WorkMode.Balanced)process.PriorityClass=ProcessPriorityClass.BelowNormal;
+  public static void ApplyPriority(Process process){ApplyPriority(process,current);}
+  public static void ApplyPriority(Process process,WorkMode mode){
+   try{if(mode==WorkMode.Gaming)process.PriorityClass=ProcessPriorityClass.Idle;
+    else if(mode==WorkMode.Balanced)process.PriorityClass=ProcessPriorityClass.BelowNormal;
     else process.PriorityClass=ProcessPriorityClass.Normal;}catch{}
   }
  }

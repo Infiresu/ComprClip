@@ -210,16 +210,19 @@ class SmokeTest {
    var modeField=typeof(MainForm).GetField("performance",flags);
    var attemptModeField=typeof(MainForm).GetField("attemptMode",flags);
    var applyPerformance=typeof(MainForm).GetMethod("ApplyPerformance",flags);
+   var liveField=typeof(MainForm).GetField("livePerformance",flags);
+   var activeProgressField=typeof(MainForm).GetField("activeProgress",flags);
    foreach(var pair in new[]{Tuple.Create(WorkMode.Gaming,WorkMode.Maximum),Tuple.Create(WorkMode.Maximum,WorkMode.Gaming),Tuple.Create(WorkMode.Gaming,WorkMode.Balanced),Tuple.Create(WorkMode.Balanced,WorkMode.Maximum),Tuple.Create(WorkMode.Maximum,WorkMode.Maximum)}){
     using(var attempt=new System.Threading.CancellationTokenSource()){
+     var live=new LivePerformance(pair.Item1);liveField.SetValue(w,live);activeProgressField.SetValue(w,65.0);
      attemptField.SetValue(w,attempt);attemptModeField.SetValue(w,pair.Item1);modeField.SetValue(w,pair.Item2);
      applyPerformance.Invoke(w,null);
-     if(attempt.IsCancellationRequested!=(pair.Item1!=pair.Item2))throw new Exception("Active attempt did not follow new mode: "+pair);
-     attemptField.SetValue(w,null);
+     if(attempt.IsCancellationRequested||live.Mode!=pair.Item2||live.Mixed!=(pair.Item1!=pair.Item2)||(double)activeProgressField.GetValue(w)!=65.0)throw new Exception("Live mode switch reset active attempt: "+pair);
+     attemptField.SetValue(w,null);liveField.SetValue(w,null);
     }
    }
    modeField.SetValue(w,WorkMode.Maximum);applyPerformance.Invoke(w,null);
-   Console.WriteLine("Passed: current attempt restarts both when entering and leaving game mode");
+   Console.WriteLine("Passed: current attempt live switches in both directions without resetting progress");
    w.Close();
   };app.Run(w);
  }

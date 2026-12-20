@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Linq;
 using System.Diagnostics;
 using GameClips;
@@ -13,12 +14,59 @@ class PlaybackTest{
  }
  static void TestPacing(System.Collections.Generic.List<string> command){
   foreach(WorkMode m in Enum.GetValues(typeof(WorkMode))){
-   var result=PerformancePolicy.PaceArgs(command,m);
-   int pos=result.IndexOf("-readrate");
-   if(PerformancePolicy.Rate(m)>0){Require(pos>=0&&result[pos+1]==PerformancePolicy.Rate(m).ToString()&&result[pos+2]=="-i","Incorrect input pacing");result.RemoveRange(pos,2);}
-   else Require(pos<0,"Unlimited mode throttled");
+   var result=LivePacer.AddFilter(command,m,55555);
+   int pos=result.IndexOf("-vf"),original=command.IndexOf("-vf");
+   string filter=LivePacer.Filter(m,55555);
+   Require(filter.Contains("127.0.0.1")&&filter.EndsWith("speed="+LivePacer.Speed(m))&&result.IndexOf("-readrate")==-1,"Invalid live pacing");
+   if(original>=0){Require(result[pos+1]==command[original+1]+","+filter,"Missing filter");result[pos+1]=command[original+1];}
+   else result.RemoveRange(pos,2);
    Require(result.SequenceEqual(command),"Quality flags changed with performance mode");
   }
+ }
+ static string Streams(string file,string map){
+  return Core.Run(Core.FFmpeg,new[]{"-nostdin","-v","error","-i",file,"-map",map,"-c","copy","-f","streamhash","-hash","sha256","-"},CancellationToken.None);
+ }
+ static void TestLiveSwitch(string input){
+  // One running process, two directions plus balanced mode. A slower software
+  // encode ensures enough decoded frames remain to observe each acknowledgement.
+  var ct=CancellationToken.None;
+  var cmd=new[]{"-nostdin","-v","error","-xerror","-i",input,"-map","0:v:0","-map","0:a","-c:v","libx264","-preset","slow","-crf","22","-threads:v","1","-c:a","copy","-vf","scale=960:540,"+Core.ClockFilter,"-fps_mode","passthrough","-enc_time_base:v","1:90000","-video_track_timescale","90000","-progress","pipe:1","-stats_period","0.1","-nostats","-y","live-base.mp4"};
+  Core.Run(Core.FFmpeg,cmd,ct);
+  cmd[cmd.Length-1]="live-switch.mp4";
+  var live=new LivePerformance(WorkMode.Maximum);
+  int frame=0,regressed=0,started=0;
+  using(var deadline=new CancellationTokenSource(90000)){
+   var task=Task.Run(()=>Core.Run(Core.FFmpeg,cmd,deadline.Token,line=>{
+    int n;if(line.StartsWith("frame=")&&Int32.TryParse(line.Substring(6).Trim(),out n)){
+     if(n<Interlocked.Exchange(ref frame,n))Interlocked.Exchange(ref regressed,1);
+     if(n>0&&Interlocked.CompareExchange(ref started,1,0)==0)live.SetMode(WorkMode.Gaming);
+    }
+   },true,live,true));
+   try{
+    Action<int> ack=group=>{
+     Wait(()=>live.AppliedGroup==group||task.IsCompleted,"FFmpeg live command not acknowledged: "+group);
+     if(task.IsFaulted)task.GetAwaiter().GetResult();
+     Require(live.AppliedGroup==group&&!task.IsCompleted,"Encoder ended before live command "+group);
+    };
+    ack(2);
+    int first=Volatile.Read(ref frame);
+    Wait(()=>Volatile.Read(ref frame)>=first+15||task.IsCompleted,"No progress in gaming mode");
+    Require(!task.IsCompleted,"Encoder exited in gaming mode");
+    live.SetMode(WorkMode.Balanced);ack(1);
+    first=Volatile.Read(ref frame);
+    Wait(()=>Volatile.Read(ref frame)>=first+15||task.IsCompleted,"No progress in balanced mode");
+    Require(!task.IsCompleted,"Encoder exited in balanced mode");
+    live.SetMode(WorkMode.Maximum);
+    Wait(()=>live.AppliedGroup==0||task.IsCompleted,"Maximum mode not restored");
+    task.GetAwaiter().GetResult();
+    Require(live.AppliedGroup==0&&live.Mixed&&regressed==0,"Live mode or frame progress regressed");
+   }finally{if(!task.IsCompleted){deadline.Cancel();try{task.GetAwaiter().GetResult();}catch{}}}
+  }
+  var a=Core.Probe("live-base.mp4",ct,true);var b=Core.Probe("live-switch.mp4",ct,true);
+  Require(Core.S(a.Video,"nb_read_frames")==Core.S(b.Video,"nb_read_frames")&&a.Audio.Count==2&&b.Audio.Count==2&&Math.Abs(a.Duration-b.Duration)<.01,"Live switch altered duration, frames or tracks");
+  Require(Streams("live-base.mp4","0")==Streams("live-switch.mp4","0")&&Streams(input,"0:a")==Streams("live-switch.mp4","0:a"),"Live switch altered encoded packets or audio");
+  File.Delete("live-base.mp4");File.Delete("live-switch.mp4");
+  Console.WriteLine("Passed: real FFmpeg live maximum -> gaming -> balanced -> maximum; continuous frames and identical video/audio packet hashes");
  }
  static void TestWorkerParent(string source,string pidfile){
   Core.Tools();
@@ -65,7 +113,9 @@ class PlaybackTest{
    Require(help.Contains("-preset")&&(engine!="amf"||help.Contains("-qp_i")),"Missing encoder options for "+engine+format);
   }
   TestPacing(legacy);
-  Require(PerformancePolicy.NeedsRestart(WorkMode.Gaming,WorkMode.Maximum,false)&&PerformancePolicy.NeedsRestart(WorkMode.Maximum,WorkMode.Gaming,false)&&PerformancePolicy.NeedsRestart(WorkMode.Balanced,WorkMode.Maximum,false)&&!PerformancePolicy.NeedsRestart(WorkMode.Gaming,WorkMode.Gaming,false)&&!PerformancePolicy.NeedsRestart(WorkMode.Maximum,WorkMode.IdleOnly,false)&&PerformancePolicy.NeedsRestart(WorkMode.Maximum,WorkMode.IdleOnly,true),"Bidirectional mode switching policy");
+  job.Engine="nvenc";job.Codec="AV1";job.Preset="p7";TestPacing(Core.EncodeArgs(job,media,"test.mp4",true));
+  foreach(WorkMode from in new[]{WorkMode.Gaming,WorkMode.Maximum,WorkMode.Balanced})foreach(WorkMode to in new[]{WorkMode.Gaming,WorkMode.Maximum,WorkMode.Balanced})Require(!PerformancePolicy.NeedsRestart(from,to,false),"Mode switch restarted job");
+  Require(PerformancePolicy.NeedsRestart(WorkMode.Maximum,WorkMode.IdleOnly,true),"Idle-only waiting policy");
   TestCrashCleanup(Path.GetFullPath(args[0]));
   Require(PerformancePolicy.Effective(WorkMode.Maximum,true,true)==WorkMode.Gaming&&PerformancePolicy.Effective(WorkMode.Balanced,true,false)==WorkMode.Balanced&&PerformancePolicy.Effective(WorkMode.IdleOnly,true,true)==WorkMode.IdleOnly,"Automatic mode selection");
   Require(PerformancePolicy.Waiting(WorkMode.IdleOnly,false,119999)&&!PerformancePolicy.Waiting(WorkMode.IdleOnly,false,120000)&&PerformancePolicy.Waiting(WorkMode.IdleOnly,true,999999)&&!PerformancePolicy.Waiting(WorkMode.Gaming,true,0),"Idle policy");
@@ -74,12 +124,13 @@ class PlaybackTest{
   var paceCmd=new[]{"-nostdin","-v","error","-i",args[0],"-t","1.5","-map","0:v:0","-f","framemd5","-"};
   string unpaced=Core.Run(Core.FFmpeg,paceCmd,ct);
   var clock=System.Diagnostics.Stopwatch.StartNew();
-  string paced=Core.Run(Core.FFmpeg,PerformancePolicy.PaceArgs(paceCmd,WorkMode.Gaming),ct);
+  string paced=Core.Run(Core.FFmpeg,paceCmd,ct,null,true,new LivePerformance(WorkMode.Gaming),true);
   Require(unpaced==paced&&clock.Elapsed.TotalSeconds>=1.0,"Pacing lost frames or did not limit reading");
   using(var cancellation=new CancellationTokenSource(250)){
-   bool interrupted=false;try{using(PerformancePolicy.Enter(WorkMode.Gaming))Core.Run(Core.FFmpeg,PerformancePolicy.PaceArgs(paceCmd,WorkMode.Gaming),cancellation.Token);}catch(OperationCanceledException){interrupted=true;}
+   bool interrupted=false;try{using(PerformancePolicy.Enter(WorkMode.Gaming))Core.Run(Core.FFmpeg,paceCmd,cancellation.Token,null,true,new LivePerformance(WorkMode.Gaming),true);}catch(OperationCanceledException){interrupted=true;}
    Require(interrupted&&PerformancePolicy.Current==WorkMode.Maximum,"Paced process cancellation and scope cleanup");
   }
+  TestLiveSwitch(args[0]);
   Console.WriteLine("Passed: performance policy, argument integrity, real FFmpeg pacing and cancellation");
   Console.WriteLine("Passed: NVENC compatibility and FFmpeg AMF/QSV options");
   string thumbFile="thumb-fixture.mp4";

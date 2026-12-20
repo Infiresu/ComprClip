@@ -3,7 +3,7 @@
  <DockPanel Margin="18,6,6,0" Height="42" Background="Transparent">
   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Name="WindowButtons"/>
   <StackPanel Name="TitleBar" Orientation="Horizontal" Background="Transparent">
-   <Image Width="26" Height="26" Name="Logo"/><TextBlock Margin="10,0" VerticalAlignment="Center" FontWeight="SemiBold">ComprClip <Run Foreground="{DynamicResource muted}">  0.7.3</Run></TextBlock>
+   <Image Width="26" Height="26" Name="Logo"/><TextBlock Margin="10,0" VerticalAlignment="Center" FontWeight="SemiBold">ComprClip <Run Foreground="{DynamicResource muted}">  0.7.4</Run></TextBlock>
   </StackPanel>
  </DockPanel>
  <DockPanel Grid.Row="1" Margin="26,16,19,15">

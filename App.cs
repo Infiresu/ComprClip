@@ -46,21 +46,23 @@ namespace GameClips {
   int activityVersion;
   DispatcherTimer performanceTimer;
   CancellationTokenSource performanceAttempt;
+  LivePerformance livePerformance;
   void ApplyPerformance(){
    bool game=activity.Game||(DateTime.UtcNow-lastGame).TotalSeconds<15;
    effectivePerformance=PerformancePolicy.Effective(performance,automaticGaming,game);
    bool waiting=PerformancePolicy.Waiting(effectivePerformance,game,activity.Idle);
    performanceWaiting=waiting;
+   if(livePerformance!=null)livePerformance.SetMode(effectivePerformance);
    if(performanceAttempt!=null&&!performanceAttempt.IsCancellationRequested&&PerformancePolicy.NeedsRestart(attemptMode,effectivePerformance,waiting)){
-    Core.Log("Смена режима производительности: "+effectivePerformance+"; повтор текущего задания");
+    Core.Log("Ожидание простоя; повтор текущего задания");
     performanceAttempt.Cancel();
    }
    if((waiting||effectivePerformance==WorkMode.Gaming)&&preview!=null)preview.Cancel();
    var status=Get<TextBlock>("PerformanceStatus");
    if(status!=null){
     string label=effectivePerformance==WorkMode.Maximum?"Максимум":effectivePerformance==WorkMode.Balanced?"Баланс":effectivePerformance==WorkMode.Gaming?"Игровой":"Простой";
-    status.Text="Режим: "+label+(waiting?" (ожидание)":automaticGaming&&effectivePerformance==WorkMode.Gaming&&performance!=WorkMode.Gaming?" (авто)":"");
-    status.ToolTip=performanceAttempt!=null&&performanceAttempt.IsCancellationRequested?"Текущий незавершённый клип будет перезапущен в выбранном режиме.":"Текущий режим нагрузки. Параметры качества не изменяются.";
+    status.Text="Режим: "+label+(waiting?" (ожидание)":automaticGaming&&effectivePerformance==WorkMode.Gaming&&performance!=WorkMode.Gaming?" (авто)":"")+(livePerformance!=null&&livePerformance.Switching&&!waiting?" (переключение)":"");
+    status.ToolTip=performanceAttempt!=null&&performanceAttempt.IsCancellationRequested?"Режим простоя: незавершённый клип будет повторён.":"Скорость меняется без перезапуска клипа. Параметры качества не изменяются.";
    }
   }
   async void RefreshPerformance(){
@@ -123,7 +125,7 @@ namespace GameClips {
   void Error(string s){MessageBox.Show(this,s,"ComprClip",MessageBoxButton.OK,MessageBoxImage.Warning);}
   void Save(){Core.Save(q);}
   public MainForm(){
-   Title="ComprClip 0.7.3";ShowInTaskbar=true;Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
+   Title="ComprClip 0.7.4";ShowInTaskbar=true;Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
    SourceInitialized+=(s,e)=>ApplyMinimumSize();LocationChanged+=(s,e)=>ApplyMinimumSize();
    using(var stream=Resource("Main"))root=(Grid)XamlReader.Load(stream);var shell=new Grid();shell.Children.Add(root);Content=shell;
    Get<Image>("Logo").Source=Icon;
@@ -449,7 +451,7 @@ namespace GameClips {
   void Stats(){
    Get<TextBlock>("Summary").Text=string.Format("{0} клипов    •    Ожидают   {1}    •    К освобождению   {2}    •    Освобождено   {3}    •    Ошибки   {4}",q.Jobs.Count,q.Jobs.Count(j=>j.State=="Ожидает"),Savings("Готов"),Savings("Заменён"),q.Jobs.Count(j=>j.State=="Ошибка"||j.State=="Проверить замену"));
   }
-  QueueEstimate CurrentEstimate(){return QueueEstimate.Calculate(q,Core.Fast,activeJob,activeProgress,activeClock==null?0:activeClock.Elapsed.TotalSeconds,activeBytes,PerformancePolicy.SpeedGroup(effectivePerformance),performanceAttempt==null?PerformancePolicy.SpeedGroup(effectivePerformance):PerformancePolicy.SpeedGroup(attemptMode));}
+  QueueEstimate CurrentEstimate(){return QueueEstimate.Calculate(q,Core.Fast,activeJob,activeProgress,activeClock==null?0:activeClock.Elapsed.TotalSeconds,activeBytes,PerformancePolicy.SpeedGroup(effectivePerformance),livePerformance==null?PerformancePolicy.SpeedGroup(effectivePerformance):PerformancePolicy.SpeedGroup(livePerformance.Mode),livePerformance!=null&&livePerformance.Mixed);}
   void RefreshEstimate(){
    var estimate=CurrentEstimate();
    if(tree!=null)foreach(var row in tree.SelectMany(r=>r.Walk(true)))row.SetEstimate(estimate.TimeByJob);
@@ -631,24 +633,24 @@ namespace GameClips {
         await WaitForPerformance(prefix,ct);
         bool fast=Core.Fast;var workMode=effectivePerformance;attemptMode=workMode;
         using(var attempt=CancellationTokenSource.CreateLinkedTokenSource(ct)){
-         performanceAttempt=attempt;activeClock=Stopwatch.StartNew();activeProgress=0;progress.Set(0,true);
+         var controller=new LivePerformance(workMode);livePerformance=controller;performanceAttempt=attempt;activeClock=Stopwatch.StartNew();activeProgress=0;progress.Set(0,true);
          j.State="Обработка";Save();UpdateRow(j);
          var report=new Progress<Tuple<string,double>>(x=>{if(activeJob==j&&performanceAttempt==attempt){feedback.Text=prefix+x.Item1;activeProgress=x.Item2;progress.Set(x.Item2);}});
          try{
-          await Task.Run(()=>{using(PerformancePolicy.Enter(workMode))Core.ProcessJob(j,attempt.Token,(s,p)=>((IProgress<Tuple<string,double>>)report).Report(Tuple.Create(s,p)),fast);});
+          await Task.Run(()=>Core.ProcessJob(j,attempt.Token,(s,p)=>((IProgress<Tuple<string,double>>)report).Report(Tuple.Create(s,p)),fast,controller));
           activeClock.Stop();
           if(j.State=="Готов"&&j.Before>0&&j.After>0){
            if(q.History==null)q.History=new List<CompressionSample>();
            int groupId=PerformancePolicy.SpeedGroup(workMode);
-           q.History.Add(CompressionSample.From(j,activeClock.Elapsed.TotalSeconds,fast,groupId));
-           var group=q.History.Where(h=>(h.Engine??"nvenc")== (j.Engine??"nvenc")&&h.Performance==groupId).ToList();foreach(var old in group.Take(group.Count-150))q.History.Remove(old);
+           q.History.Add(CompressionSample.From(j,controller.Mixed?0:activeClock.Elapsed.TotalSeconds,fast,groupId));
+           var group=q.History.Where(h=>(h.Engine??"nvenc")== (j.Engine??"nvenc")&&h.Performance==groupId&&(h.Seconds>0)==(!controller.Mixed)).ToList();foreach(var old in group.Take(group.Count-150))q.History.Remove(old);
           }
           Save();UpdateRow(j);break;
          }catch(OperationCanceledException){
           if(ct.IsCancellationRequested)throw;
-          feedback.Text=prefix+"Смена режима — повтор текущего клипа";
+          feedback.Text=prefix+"Ожидание простоя — текущий клип будет повторён";
           activeProgress=0;progress.Set(0,true);Save();UpdateRow(j);
-         }finally{performanceAttempt=null;activeClock=null;ApplyPerformance();RefreshEstimate();}
+         }finally{livePerformance=null;performanceAttempt=null;activeClock=null;ApplyPerformance();RefreshEstimate();}
         }
        }
       }

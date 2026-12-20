@@ -5,10 +5,10 @@ set "CSC=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 set "WPF=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\WPF"
 set "ARGS=/nologo /platform:x64 /optimize+ /codepage:65001 /lib:%WPF% /r:System.Xaml.dll /r:PresentationCore.dll /r:PresentationFramework.dll /r:WindowsBase.dll /r:WindowsFormsIntegration.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:Microsoft.VisualBasic.dll /r:Microsoft.CSharp.dll /r:System.IO.Compression.dll"
 set "GUI=/target:winexe /win32icon:ComprClip.ico /resource:ComprClip.ico,Icon /resource:Theme.xaml,Theme"
-"%CSC%" %ARGS% %GUI% /resource:Main.xaml,Main /out:ComprClip.exe Core.cs Performance.cs WorkerLifetime.cs WindowsIdentity.cs Tree.cs Ui.cs App.cs ThumbnailCache.cs Updates.cs VlcPlayer.cs LivePlayer.cs PreviewControls.cs PreviewWindow.cs || exit /b 1
+"%CSC%" %ARGS% %GUI% /resource:Main.xaml,Main /out:ComprClip.exe Core.cs Performance.cs LivePacing.cs WorkerLifetime.cs WindowsIdentity.cs Tree.cs Ui.cs App.cs ThumbnailCache.cs Updates.cs VlcPlayer.cs LivePlayer.cs PreviewControls.cs PreviewWindow.cs || exit /b 1
 "%CSC%" %ARGS% %GUI% /out:Uninstall.exe /define:REMOVE Setup.cs Ui.cs InstallFiles.cs WindowsIdentity.cs || exit /b 1
 if /I "%1"=="test" (
- "%CSC%" %ARGS% /out:TreeTest.exe Core.cs Performance.cs WorkerLifetime.cs Tree.cs tests\TreeTest.cs || exit /b 1
+ "%CSC%" %ARGS% /out:TreeTest.exe Core.cs Performance.cs LivePacing.cs WorkerLifetime.cs Tree.cs tests\TreeTest.cs || exit /b 1
  TreeTest.exe || exit /b 1
  "%CSC%" %ARGS% /out:SmokeTest.exe /r:ComprClip.exe tests\SmokeTest.cs tests\CaptionTest.cs || exit /b 1
  SmokeTest.exe || exit /b 1

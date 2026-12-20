@@ -1,11 +1,11 @@
-# Runs only in the clean CI user profile. Exercise a real 0.7.2 -> 0.7.3 upgrade.
+# Runs only in the clean CI user profile. Exercise a real 0.7.3 -> 0.7.4 upgrade.
 $ErrorActionPreference = 'Stop'
 $app = Join-Path $env:LOCALAPPDATA 'Programs/ComprClip/app'
 $data = Join-Path $env:LOCALAPPDATA 'ComprClip'
 if (Test-Path $app) { throw 'Upgrade test needs a fresh install directory' }
-$old = Join-Path $env:RUNNER_TEMP 'ComprClip-0.7.2.exe'
-Invoke-WebRequest 'https://github.com/Infiresu/ComprClip/releases/download/v0.7.2/ComprClip-Setup.exe' -OutFile $old
-if ((Get-FileHash $old).Hash -ne '8f95a51098948a75c34123ec51396fbdba09c214adf1e84d22d16f4f4155cdec') { throw 'Previous installer checksum mismatch' }
+$old = Join-Path $env:RUNNER_TEMP 'ComprClip-0.7.3.exe'
+Invoke-WebRequest 'https://github.com/Infiresu/ComprClip/releases/download/v0.7.3/ComprClip-Setup.exe' -OutFile $old
+if ((Get-FileHash $old).Hash -ne '831c2388e9d61d3581aab4e44a9b657bc3b00b32b291b3146949e12fd653dbd3') { throw 'Previous installer checksum mismatch' }
 $zip = Join-Path $env:RUNNER_TEMP 'previous.zip'
 $asm = [Reflection.Assembly]::LoadFile($old)
 $stream = $asm.GetManifestResourceStream('payload')
@@ -40,11 +40,11 @@ try {
     throw 'Upgrade did not finish'
   }
   $version = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $app 'ComprClip.exe')).Version.ToString()
-  if ($version -ne '0.7.3.0') { throw "Unexpected installed version: $version" }
+  if ($version -ne '0.7.4.0') { throw "Unexpected installed version: $version" }
   if ((Get-Content $sentinel) -ne 'Keep user data' -or -not (Test-Path (Join-Path $data 'queue.json'))) { throw 'User data lost' }
-  if ((Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/ComprClip').DisplayVersion -ne '0.7.3') { throw 'Uninstall registration was not updated' }
+  if ((Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/ComprClip').DisplayVersion -ne '0.7.4') { throw 'Uninstall registration was not updated' }
   if ((Get-Content $prefs -Raw) -ne $beforePrefs) { throw 'Existing encoder settings changed during upgrade' }
-  Write-Host 'Passed: actual v0.7.2 -> v0.7.3 upgrade, inherited old working directory, waiting for old GUI, preserving data'
+  Write-Host 'Passed: actual v0.7.3 -> v0.7.4 upgrade, inherited old working directory, waiting for old GUI, preserving data'
 } finally {
   if (-not $p.HasExited) { $p.Kill() }
   if ($installer -and -not $installer.HasExited) { $installer.Kill() }
