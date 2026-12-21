@@ -70,6 +70,18 @@ namespace GameClips {
   public static bool Under(string path,string dir){
    return path.StartsWith(dir.TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
   }
+  public static List<Row> BuildFlat(QueueData q,string key,bool desc,Dictionary<Job,double> times=null){
+   var rows=q.Jobs.Select(j=>new Row{J=j,Level=0}).ToList();
+   if(times!=null)foreach(var row in rows)row.SetEstimate(times);
+   var keys=rows.ToDictionary(r=>r,r=>r.Key(key??"Name"));
+   rows.Sort((a,b)=>{
+    int order=Comparer<IComparable>.Default.Compare(keys[a],keys[b]);
+    if(order!=0)return desc?-order:order;
+    order=StringComparer.OrdinalIgnoreCase.Compare(a.FileName,b.FileName);
+    return order!=0?order:StringComparer.Ordinal.Compare(a.J.Id,b.J.Id);
+   });
+   return rows;
+  }
   public static List<Row> Build(QueueData q,HashSet<string> folded,string key,bool desc,Dictionary<Job,double> times=null){
    var roots=new List<Row>();var dirs=new Dictionary<string,Row>(StringComparer.OrdinalIgnoreCase);
    foreach(var d in q.Roots.OrderBy(x=>x.Length)){

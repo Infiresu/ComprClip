@@ -11,8 +11,8 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
-[assembly:System.Reflection.AssemblyVersion("0.7.5.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.7.5.0")]
+[assembly:System.Reflection.AssemblyVersion("0.7.6.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.7.6.0")]
 [assembly:System.Reflection.AssemblyTitle("ComprClip")]
 [assembly:System.Reflection.AssemblyProduct("ComprClip")]
 [assembly:System.Reflection.AssemblyDescription("ComprClip — сжатие игровых клипов")]
@@ -45,21 +45,67 @@ namespace GameClips {
     automaticGaming=a[13]=="True";games=PerformancePolicy.GameNames(a[14]);
    }
    if(a.Length>=17){forecastEnabled=a[15]=="True";if(int.TryParse(a[16],out v)&&v>=1&&v<=95)forecastMinimum=v;}
+   int prior;if(a.Length>=18&&int.TryParse(a[17],out prior)&&prior>=0&&prior<engines.Length)detected=prior;
+   else{
+    var last=q.Jobs.Where(j=>!j.Test&&Eligible(j)).Select(j=>Array.IndexOf(engines,j.Engine??"nvenc")).FirstOrDefault(i=>i>=0);
+    detected=last;
+   }
   }
   int mode,detected;
   int[] presets={6,2,6},levels={22,22,22};
   static readonly string[] engines={"nvenc","amf","qsv"},names={"NVIDIA NVENC","AMD AMF","Intel Quick Sync"};
   static readonly string[][] options={new[]{"p1","p2","p3","p4","p5","p6","p7"},new[]{"speed","balanced","quality"},new[]{"veryfast","faster","fast","medium","slow","slower","veryslow"}};
-  static void Assign(Job j,Job profile){if(j.ForecastSkipped){j.State="Ожидает";j.Note=null;j.ForecastSkipped=false;}j.Engine=profile.Engine;j.Codec=profile.Codec;j.CQ=profile.CQ;j.Preset=profile.Preset;j.MinSaving=profile.MinSaving;}
-  async Task<Job> ResolveProfile(CancellationToken ct){
-   int choice=mode;presets[0]=preset;levels[0]=cq;
-   var candidates=Enumerable.Range(0,3).Select(i=>new Job{Engine=engines[i],Codec=codec==0?"HEVC":"AV1",CQ=levels[i],Preset=options[i][presets[i]],MinSaving=min}).ToArray();
-   for(int i=0;i<3;i++){
-    if(choice!=0&&choice!=i+1)continue;
-    var candidate=candidates[i];
-    if(await Task.Run(()=>Core.Supports(candidate,ct),ct)){detected=i;return candidate;}
+  int profileRevision,resolvedRevision=-1;
+  Job ProfileFor(int index){
+   return new Job{Engine=engines[index],Codec=codec==0?"HEVC":"AV1",CQ=index==0?cq:levels[index],Preset=options[index][index==0?preset:presets[index]],MinSaving=min,ProfileFast=Core.Fast};
+  }
+  Job CurrentProfile(){return ProfileFor(mode==0?detected:mode-1);}
+  static void Assign(Job j,Job profile){
+   j.Engine=profile.Engine;j.Codec=profile.Codec;j.CQ=profile.CQ;j.Preset=profile.Preset;j.MinSaving=profile.MinSaving;j.ProfileFast=profile.ProfileFast;
+  }
+  // Apply only to work that still needs encoding. Keep verified outputs and
+  // active jobs tied to the exact parameters used to generate them.
+  public static bool ApplyPendingProfile(Job j,Job profile,bool forecastEnabled,int forecastMinimum){
+   if(!Eligible(j))return false;
+   bool encodingChanged=(j.Engine??"nvenc")!=profile.Engine||j.Codec!=profile.Codec||j.CQ!=profile.CQ||j.Preset!=profile.Preset||(j.ProfileFast.HasValue&&j.ProfileFast!=profile.ProfileFast);
+   bool thresholdChanged=j.MinSaving!=profile.MinSaving;
+   if(j.State=="Пропуск"&&j.Note!="Уже HEVC или AV1"){
+    bool retry=encodingChanged;
+    if(j.ForecastSkipped){
+     var prediction=Forecast.Evaluate(j.ForecastSamples??new double[0],j.Before);
+     retry|=!forecastEnabled||prediction==null||!prediction.ShouldSkip(forecastMinimum);
+    }else if(thresholdChanged&&profile.MinSaving<j.MinSaving){
+     retry|=j.Before<=0||j.After<=0||100.0*(1-(double)j.After/j.Before)>=profile.MinSaving;
+    }
+    if(retry){j.State="Ожидает";j.Note=null;j.ForecastSkipped=false;j.After=0;}
    }
-   throw new IOException("Не удалось запустить энкодер для "+candidates[0].Codec+". Проверьте драйвер, кодек и журнал.");
+   bool changed=encodingChanged||thresholdChanged||j.Engine!=profile.Engine||j.ProfileFast!=profile.ProfileFast;
+   Assign(j,profile);return changed;
+  }
+  void ApplyQueueProfile(Job profile){
+   foreach(var j in q.Jobs)if(j!=activeJob&&j!=replacing)ApplyPendingProfile(j,profile,forecastEnabled,forecastMinimum);
+  }
+  void SavePrefs(){
+   File.WriteAllLines(prefs,new[]{repo,auto.ToString(),Core.Fast.ToString(),codec.ToString(),cq.ToString(),preset.ToString(),min.ToString(),mode.ToString(),presets[1].ToString(),levels[1].ToString(),presets[2].ToString(),levels[2].ToString(),((int)performance).ToString(),automaticGaming.ToString(),String.Join(";",games),forecastEnabled.ToString(),forecastMinimum.ToString(),detected.ToString()});
+  }
+  async Task<Job> ResolveProfile(CancellationToken ct){
+   while(true){
+    ct.ThrowIfCancellationRequested();
+    int revision=profileRevision,choice=mode;
+    if(resolvedRevision==revision)return CurrentProfile();
+    var candidates=Enumerable.Range(0,3).Select(ProfileFor).ToArray();
+    int found=-1;
+    for(int i=0;i<3;i++){
+     if(choice!=0&&choice!=i+1)continue;
+     var candidate=candidates[i];
+     if(await Task.Run(()=>Core.Supports(candidate,ct),ct)){found=i;break;}
+     if(revision!=profileRevision)break;
+    }
+    if(revision!=profileRevision)continue;
+    if(found<0)throw new IOException("Не удалось запустить энкодер для "+candidates[0].Codec+". Проверьте драйвер, кодек и журнал.");
+    detected=found;resolvedRevision=revision;
+    var current=CurrentProfile();ApplyQueueProfile(current);SavePrefs();Save();Render();return current;
+   }
   }
   void Preferences(){
    StackPanel panel;var d=Dialog("Настройки",out panel);
@@ -161,7 +207,8 @@ namespace GameClips {
    var fast=check("Быстрый NVENC  •  один проход",Core.Fast);
    refreshProfile=()=>{DropLabel(profileButton,names[profileIndex]+"   •   "+options[profileIndex][ps[profileIndex]]);quality.Value=qs[profileIndex];showQuality();fast.Visibility=profileIndex==0?Visibility.Visible:Visibility.Collapsed;};
    refreshProfile();
-   var apply=check("Применить к выделенным ожидающим клипам",false);
+   var profileHint=new TextBlock{Text="Сохранённые настройки автоматически применяются ко всей необработанной очереди.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,5,0,0)};
+   profileHint.SetResourceReference(TextBlock.ForegroundProperty,"muted");panel.Children.Add(profileHint);
    panel=rightPanel;section("Производительность");((TextBlock)rightPanel.Children[0]).Margin=new Thickness(0,0,0,5);
    int performanceChoice=(int)performance;
    string[] descriptions={
@@ -228,25 +275,18 @@ namespace GameClips {
    var journal=d.Btn("Журнал",()=>Process.Start("explorer.exe",Core.Quote(Core.Data)));journal.Margin=new Thickness(0);
    DockPanel.SetDock(journal,Dock.Right);footer.Children.Add(journal);
    var line=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(line,Dock.Left);footer.Children.Add(line);
-   line.Children.Add(d.Btn("Сохранить",async()=>{
+   line.Children.Add(d.Btn("Сохранить",()=>{
     try{
      persistAppearance();
+     bool changed=mode!=engineChoice||codec!=c||preset!=ps[0]||cq!=qs[0]||!presets.SequenceEqual(ps)||!levels.SequenceEqual(qs)||Core.Fast!=(fast.IsChecked==true);
      mode=engineChoice;presets=ps;levels=qs;codec=c;preset=ps[0];cq=qs[0];min=(int)saving.Value;auto=updates.IsChecked==true;Core.Fast=fast.IsChecked==true;
+     if(mode!=0)detected=mode-1;
+     if(changed)profileRevision++;
      forecastEnabled=forecastCheck.IsChecked==true;forecastMinimum=(int)forecastLimit.Value;
-     foreach(var j in q.Jobs.Where(j=>j!=activeJob&&j.ForecastSkipped&&j.State=="Пропуск")){
-      var prediction=Forecast.Evaluate(j.ForecastSamples??new double[0],j.Before);
-      if(!forecastEnabled||prediction==null||!prediction.ShouldSkip(forecastMinimum)){j.ForecastSkipped=false;j.State="Ожидает";j.Note=null;}
-     }
      performance=(WorkMode)performanceChoice;automaticGaming=gameAuto.IsChecked==true;games=PerformancePolicy.GameNames(gameList.Text);activityVersion++;
      if(!automaticGaming&&performance!=WorkMode.IdleOnly){activity=new ActivitySample();lastGame=DateTime.MinValue;}else if(performance==WorkMode.IdleOnly)activity.Idle=0;
-     File.WriteAllLines(prefs,new[]{repo,auto.ToString(),Core.Fast.ToString(),codec.ToString(),cq.ToString(),preset.ToString(),min.ToString(),mode.ToString(),ps[1].ToString(),qs[1].ToString(),ps[2].ToString(),qs[2].ToString(),((int)performance).ToString(),automaticGaming.ToString(),String.Join(";",games),forecastEnabled.ToString(),forecastMinimum.ToString()});
+     ApplyQueueProfile(CurrentProfile());SavePrefs();
      ApplyPerformance();RefreshPerformance();
-     if(apply.IsChecked==true){
-      var targets=Files();layout.IsEnabled=false;Job profile;
-      try{profile=await ResolveProfile(CancellationToken.None);}finally{layout.IsEnabled=true;}
-      if(settingsClosed)return;
-      foreach(var j in targets.Where(j=>q.Jobs.Contains(j)&&Eligible(j)&&j!=activeJob))Assign(j,profile);
-     }
      Save();Render();d.Close();
     }catch(Exception ex){MessageBox.Show(this,ex.Message);}
    },true));line.Children.Add(d.Btn("Отмена",d.Close));
@@ -272,7 +312,7 @@ namespace GameClips {
     if(!busy)feedback.Text="Проверяю GitHub Releases…";
     ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
     using(var web=new WebClient()){
-     web.Headers["User-Agent"]="ComprClip/0.7.5";
+     web.Headers["User-Agent"]="ComprClip/0.7.6";
      var json=await web.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/"+source+"/releases/latest"));
      if(!IsVisible||busy||playingPreview)return;
      var release=Core.Dict(new JavaScriptSerializer().DeserializeObject(json));
@@ -289,7 +329,7 @@ namespace GameClips {
      if(busy||playingPreview)return;downloading=true;Buttons();progress.Set(0,true);
      file=Path.Combine(Path.GetTempPath(),"ComprClip-"+Guid.NewGuid().ToString("N")+".exe");
      web.DownloadProgressChanged+=(s,e)=>{if(IsVisible&&downloading){feedback.Text="Загрузка "+e.ProgressPercentage+"%";progress.Set(e.ProgressPercentage*.95);}};
-     web.Headers["User-Agent"]="ComprClip/0.7.5";
+     web.Headers["User-Agent"]="ComprClip/0.7.6";
      await web.DownloadFileTaskAsync(new Uri("https://github.com/"+source+"/releases/download/"+Uri.EscapeDataString(tag)+"/ComprClip-Setup.exe"),file);
      feedback.Text="Проверка загруженного обновления…";progress.Set(97);
      string hash=await Task.Run(()=>Core.Hash(file,CancellationToken.None));

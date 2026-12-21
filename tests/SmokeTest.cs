@@ -172,6 +172,30 @@ class SmokeTest {
    if(list.Items.Count!=1)throw new Exception("Filter changed main folder expansion");
    toggle.Invoke(w,null);
    Console.WriteLine("Passed: expand and collapse all, nested directories, mixed state and independent filtered view");
+   // Toggle the actual button while folders are collapsed; every clip must
+   // appear exactly once, with global sort, filters and original fold state.
+   var groupButton=(Button)typeof(MainForm).GetField("folderViewButton",flags).GetValue(w);
+   var sizeColumn=list.Columns.First(c=>c.SortMemberPath=="Before");
+   liveQueue.Jobs.Single(j=>j.Id=="nested").Before=5;
+   toggle.Invoke(w,null);
+   groupButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));list.UpdateLayout();
+   if(list.Items.Count!=4||list.Items.Cast<Row>().Any(r=>r.Folder||r.Level!=0)||!((string)groupButton.Content).EndsWith("Выкл"))throw new Exception("Flat list did not ignore collapsed folders");
+   header=FindHeaders(list).First(h=>h.Column==sizeColumn);click.Invoke(header,null);list.UpdateLayout();
+   if(!list.Items.Cast<Row>().Select(r=>r.Bytes).SequenceEqual(new long[]{5,10,20,30}))throw new Exception("Global ascending sort failed");
+   header=FindHeaders(list).First(h=>h.Column==sizeColumn);click.Invoke(header,null);list.UpdateLayout();
+   if(!list.Items.Cast<Row>().Select(r=>r.Bytes).SequenceEqual(new long[]{30,20,10,5}))throw new Exception("Global descending sort failed");
+   var globalOrder=(System.Collections.Generic.IEnumerable<Job>)typeof(MainForm).GetMethod("Ordered",flags).Invoke(w,null);
+   if(!globalOrder.Select(j=>j.Before).SequenceEqual(new long[]{30,20,10,5}))throw new Exception("Flat queue encoding order failed");
+   setFilter.Invoke(w,new object[]{"Ошибки","Ошибки"});
+   if(list.Items.Count!=1||((Row)list.Items[0]).J.Id!="nested")throw new Exception("Flat filter added folder rows");
+   setFilter.Invoke(w,new object[]{null,"Все клипы"});
+   list.SelectedIndex=0;var selectedFlat=((Row)list.SelectedItem).J;
+   groupButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   if(list.Items.Count!=1||!((string)groupButton.Content).EndsWith("Вкл"))throw new Exception("Tree folding not retained");
+   toggle.Invoke(w,null);
+   if(list.Items.Count!=expandedCount||File.ReadAllText(Path.Combine(Core.Data,"queue-view.ini"))!="True")throw new Exception("Folder view preference not saved");
+   Console.WriteLine("Passed: flat global sort, filter, batch order and restored folder tree");
+
 
    // Inspect the actual settings overlay and verify order and footer alignment.
    var shell=(Grid)w.Content;
@@ -189,8 +213,7 @@ class SmokeTest {
    var headings=children.OfType<TextBlock>().Where(t=>t.Text=="Внешний вид"||t.Text=="Кодировка").ToArray();
    if(headings.Length!=2||headings[0].Text!="Внешний вид"||headings[1].Text!="Кодировка"||Array.IndexOf(children,headings[0])!=2)throw new Exception("Settings headings missing");
    if(!children.OfType<Slider>().Any(sl=>sl.Minimum==1&&sl.Maximum==95)||!right.Children.OfType<Slider>().Any(sl=>sl.Minimum==1&&sl.Maximum==95)||!right.Children.OfType<CheckBox>().Any(b=>Equals(b.Content,"Пропускать по прогнозу экономии")))throw new Exception("Forecast settings or actual minimum 1% missing");
-   var apply=children.OfType<CheckBox>().Single(b=>(string)b.Content=="Применить к выделенным ожидающим клипам");
-   if(Array.IndexOf(children,apply)<=Array.IndexOf(children,headings[1]))throw new Exception("Apply settings outside encoding group");
+   if(children.OfType<CheckBox>().Any(b=>Equals(b.Content,"Применить к выделенным ожидающим клипам"))||!children.OfType<TextBlock>().Any(t=>t.Text.Contains("автоматически применяются ко всей")))throw new Exception("Old selected-only apply control still exists");
    if(((TextBlock)right.Children[0]).Text!="Производительность")throw new Exception("Performance category not in right column");
    var autoGameRow=right.Children.OfType<DockPanel>().Single();
    var mark=autoGameRow.Children.OfType<Border>().Single();
@@ -203,8 +226,34 @@ class SmokeTest {
    var journal=footer.Children[0] as Button;var actions=footer.Children[1] as StackPanel;
    if(journal==null||(string)journal.Content!="Журнал"||DockPanel.GetDock(journal)!=Dock.Right||actions==null||actions.Children.Count!=2||DockPanel.GetDock(actions)!=Dock.Left)throw new Exception("Journal and save/cancel not on same row");
    if((string)((Button)actions.Children[0]).Content!="Сохранить"||(string)((Button)actions.Children[1]).Content!="Отмена"||!w.ShowInTaskbar)throw new Exception("Settings actions or main taskbar identity missing");
-   ((Button)actions.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   // Save in the real dialog while a job is busy, with no row selection.
+   // Completed outputs must retain the old profile even when global settings change.
+   var activeJob=liveQueue.Jobs.First();active.SetValue(w,activeJob);busy.SetValue(w,true);
+   var ready=new Job{Id="ready",Source=Path.Combine(Core.Data,"ready.mp4"),State="Готов",Codec="HEVC",Engine="nvenc",Preset="p7",CQ=22,MinSaving=15};
+   var replaced=new Job{Id="replaced",Source=Path.Combine(Core.Data,"replaced.mp4"),Output=Path.Combine(Core.Data,"replaced.mp4"),State="Заменён",Codec="HEVC",Engine="nvenc",Preset="p7",CQ=22,MinSaving=15};
+   liveQueue.Jobs.Add(ready);liveQueue.Jobs.Add(replaced);
+   list.UnselectAll();
+   children.OfType<Slider>().Single(sl=>sl.Minimum==1&&sl.Maximum==35).Value=19;
+   children.OfType<Slider>().Single(sl=>sl.Minimum==1&&sl.Maximum==95).Value=1;
+   ((Button)actions.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    if(shell.Children.Count!=1)throw new Exception("Settings overlay not closed");
+   if(liveQueue.Jobs.Where(j=>j!=activeJob&&j!=ready&&j!=replaced).Any(j=>j.CQ!=19||j.MinSaving!=1)||activeJob.CQ!=22||ready.CQ!=22||replaced.CQ!=22)throw new Exception("Global automatic settings application or active/output protection failed");
+   active.SetValue(w,null);busy.SetValue(w,false);
+   var profile=new Job{Engine="amf",Codec="AV1",Preset="quality",CQ=18,MinSaving=1,ProfileFast=true};
+   var skipped=new Job{State="Пропуск",Engine="nvenc",Codec="HEVC",Preset="p7",CQ=22,Before=1000,After=980,MinSaving=15,Note="Экономия ниже порога"};
+   MainForm.ApplyPendingProfile(skipped,profile,true,15);
+   if(skipped.State!="Ожидает"||skipped.Engine!="amf"||skipped.Codec!="AV1"||skipped.Preset!="quality"||skipped.CQ!=18||skipped.MinSaving!=1)throw new Exception("Skipped clip not requeued after global profile change");
+   var already=new Job{State="Пропуск",Note="Уже HEVC или AV1"};MainForm.ApplyPendingProfile(already,profile,true,15);
+   if(already.State!="Пропуск")throw new Exception("Already encoded source requeued");
+   var predicted=new Job{State="Пропуск",ForecastSkipped=true,Engine="amf",Codec="AV1",Preset="quality",CQ=18,MinSaving=1,ProfileFast=true,Before=1000,ForecastSamples=new[]{.995,.995,.995,.995,.995},ForecastKey="test"};
+   MainForm.ApplyPendingProfile(predicted,profile,true,15);
+   if(predicted.State!="Пропуск"||!predicted.ForecastSkipped)throw new Exception("Unchanged forecast was discarded");
+   MainForm.ApplyPendingProfile(predicted,profile,true,1);
+   if(predicted.State!="Ожидает"||predicted.ForecastSkipped||predicted.ForecastSamples.Length!=5)throw new Exception("Threshold change lost saved forecast");
+   // Restore active job only after it stops, preserving finished profile.
+   typeof(MainForm).GetMethod("ApplyQueueProfile",flags).Invoke(w,new object[]{typeof(MainForm).GetMethod("CurrentProfile",flags).Invoke(w,null)});
+   if(activeJob.CQ!=19||activeJob.MinSaving!=1||ready.CQ!=22)throw new Exception("Stopped job not updated");
+   Console.WriteLine("Passed: global settings application, active and completed job protection, and selective requeue");
    Console.WriteLine("Passed: two-column settings, game help on hover, fixed footer, main window taskbar");
    // Exercise the real automatic-switch controller, not only the pure policy.
    var attemptField=typeof(MainForm).GetField("performanceAttempt",flags);

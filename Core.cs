@@ -20,6 +20,7 @@ namespace GameClips {
   public string Backup {get;set;} public string Target {get;set;}
   public long Created {get;set;} public long Modified {get;set;}
   public double Duration {get;set;}
+  public bool? ProfileFast{get;set;}
   public string ForecastKey{get;set;} public double[] ForecastSamples{get;set;} public bool ForecastSkipped{get;set;}
  }
  public class CompressionSample {
@@ -343,7 +344,7 @@ namespace GameClips {
    live=live??new LivePerformance(PerformancePolicy.Current);
    var elapsed=Stopwatch.StartNew();
    string partial=OutputName(j)+".partial.mp4";string output=OutputName(j);bool ownPartial=false;
-   j.Before=0;j.After=0;j.SourceHash=null;j.OutputHash=null;j.Output=null;j.ForecastSkipped=false;
+   j.Before=0;j.After=0;j.SourceHash=null;j.OutputHash=null;j.Output=null;j.ForecastSkipped=false;j.ProfileFast=fastOverride??Fast;
    try{
     if(!File.Exists(j.Source))throw new IOException("Исходник не найден (проверьте диск)");
     var fi=new FileInfo(j.Source);j.Before=fi.Length;j.Created=fi.CreationTimeUtc.Ticks;j.Modified=fi.LastWriteTimeUtc.Ticks;
@@ -360,10 +361,10 @@ namespace GameClips {
     if(File.Exists(partial))throw new IOException("Остался временный файл предыдущего запуска: "+partial+". Удалите его вручную после проверки.");
     if(!j.Test&&!forceForecast&&forecastMinimum>0&&m.Duration>=Forecast.MinimumDuration){
      try{
-      status("Предварительный анализ",1);
-      var forecast=Forecast.Check(j,m,fastOverride??Fast,forecastMinimum,c,live,(done,total)=>status("Предварительный анализ "+done+"/"+total,1+3.0*done/total));
+      var forecast=Forecast.Check(j,m,fastOverride??Fast,forecastMinimum,c,live,(done,total)=>status("Предварительный анализ "+done+"/"+total,1+3.0*done/8));
       if(forecast!=null){
-       Log("Прогноз экономии "+j.Source+": "+forecast.Saving.ToString("F1")+"%; оптимистичная оценка "+forecast.OptimisticSaving.ToString("F1")+"%");
+       if(forecast.FromCache)status("Прогноз из кэша",4);
+       Log((forecast.FromCache?"Прогноз из кэша ":"Прогноз экономии ")+j.Source+": "+forecast.Saving.ToString("F1")+"%; оптимистичная оценка "+forecast.OptimisticSaving.ToString("F1")+"%");
        if(forecast.ShouldSkip(forecastMinimum)){
         var current=new FileInfo(j.Source);
         if(current.Length!=j.Before||current.LastWriteTimeUtc.Ticks!=j.Modified)throw new IOException("Исходник изменился во время анализа");

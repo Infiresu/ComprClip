@@ -83,6 +83,25 @@ class PlaybackTest{
   Require(cached.ShouldSkip(15)&&reads==5,"Forecast cache not reused");
   var borderline=Forecast.Measure(j,"b",15,i=>{reads++;return .875;},(done,total)=>{});
   Require(!borderline.ShouldSkip(15)&&reads==13&&j.ForecastSamples.Length==8,"Borderline prediction not extended");
+  // Checkpoint each fragment independent of queue.json. Simulate loss of
+  // all in-memory state mid-analysis, and retry after a normal restart.
+  var checkpoint=new Job{Id="forecast-"+Guid.NewGuid().ToString("N"),Before=1000000};
+  try{
+   Forecast.Measure(checkpoint,"checkpoint",15,i=>{if(i==2)throw new OperationCanceledException();return .995;},(done,total)=>{},()=>Forecast.Persist(checkpoint));
+   throw new Exception("Expected interrupted analysis");
+  }catch(OperationCanceledException){}
+  var restored=new Job{Id=checkpoint.Id,Before=checkpoint.Before};Forecast.Restore(restored,"checkpoint");
+  Require(restored.ForecastSamples!=null&&restored.ForecastSamples.Length==2,"Interrupted forecast checkpoint not restored");
+  int resumed=0;var finished=Forecast.Measure(restored,"checkpoint",15,i=>{resumed++;return .995;},(done,total)=>{},()=>Forecast.Persist(restored));
+  Require(resumed==3&&finished.ShouldSkip(15),"Repeated already-measured samples");
+  var restarted=new Job{Id=checkpoint.Id,Before=checkpoint.Before};Forecast.Restore(restarted,"checkpoint");
+  var reused=Forecast.Measure(restarted,"checkpoint",10,i=>{throw new Exception("Cached fragment re-encoded");},(done,total)=>{});
+  Require(reused.FromCache&&reused.ShouldSkip(10),"Completed checkpoint not reused after threshold change");
+  Forecast.Restore(restarted,"changed-profile");
+  Require(restarted.ForecastSamples==null,"Stale profile cache reused");Forecast.Forget(restarted);
+  var migrationOld=@"forecast-v1|C:\clips\test.mp4|123|456|99264000|789|nvenc|HEVC|p7|22|True";
+  var migrationNew=@"forecast-v2|C:\clips\test.mp4|123|456|99264000|5AF82A0D4FE2B9EAE211B967332EA97EDFC51C6B328CA35B827E73EAC560DC0D|nvenc|HEVC|p7|22|True";
+  Require(Forecast.Compatible(migrationOld,migrationNew)&&!Forecast.Compatible(migrationOld,migrationNew.Replace("|22|","|18|"))&&!Forecast.Compatible(migrationOld,migrationNew.Replace("|456|","|457|")),"Legacy cache migration or invalidation failed");
   var good=Forecast.Measure(j,"c",15,i=>.40,(done,total)=>{});
   Require(!good.ShouldSkip(15)&&Math.Abs(good.Saving-60)<.01,"Good candidate skipped");
   var varied=Forecast.Evaluate(new[]{.5,1.1,.95,1.05,1.0},1000000);

@@ -87,7 +87,9 @@ namespace GameClips {
   double activeProgress;
   long activeBytes;
 
-  Button add,folder,all,run,free,del,stop,settings,scan,filterButton;
+  Button add,folder,all,run,free,del,stop,settings,scan,filterButton,folderViewButton;
+  bool groupFolders=true;
+  readonly string viewPath=Path.Combine(Core.Data,"queue-view.ini");
   string stateFilter;
   readonly HashSet<string> filterFolded=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   bool filterRefresh;
@@ -125,7 +127,7 @@ namespace GameClips {
   void Error(string s){MessageBox.Show(this,s,"ComprClip",MessageBoxButton.OK,MessageBoxImage.Warning);}
   void Save(){Core.Save(q);}
   public MainForm(){
-   Title="ComprClip 0.7.5";ShowInTaskbar=true;Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
+   Title="ComprClip 0.7.6";ShowInTaskbar=true;Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
    SourceInitialized+=(s,e)=>ApplyMinimumSize();LocationChanged+=(s,e)=>ApplyMinimumSize();
    using(var stream=Resource("Main"))root=(Grid)XamlReader.Load(stream);var shell=new Grid();shell.Children.Add(root);Content=shell;
    Get<Image>("Logo").Source=Icon;
@@ -142,6 +144,9 @@ namespace GameClips {
     if(j.State=="Обработка")j.State="Ожидает";
     if(j.State=="Замена"){j.State="Проверить замену";j.Note="Проверьте "+j.Backup+" и "+j.Target;}
    }
+   ApplyQueueProfile(CurrentProfile());
+   Forecast.Prune(q.Jobs);
+   try{if(File.Exists(viewPath))groupFolders=File.ReadAllText(viewPath).Trim()!="False";}catch(Exception e){Core.Log("Вид очереди: "+e.Message);}
    var t=Get<StackPanel>("Tools").Children;
    t.Add(scan=Btn("↻  Обновить",()=>Scan(q.Roots.ToArray())));
    t.Add(add=Btn("+  Папка",Pick,true));
@@ -152,7 +157,11 @@ namespace GameClips {
    a.Add(free=Btn("Освободить место",()=>Work(Files(),true,true)));
    a.Add(del=Btn("Удалить",()=>Delete(Files())));del.SetResourceReference(Button.ForegroundProperty,"danger");
    a.Add(stop=Btn("Стоп",()=>cancel.Cancel()));
-   Get<StackPanel>("FilterSlot").Children.Add(filterButton=Btn("",()=>{}));DropLabel(filterButton,"Все клипы");
+   var filterSlot=Get<StackPanel>("FilterSlot");
+   filterSlot.Children.Add(folderViewButton=Btn("",ToggleFolderView));
+   folderViewButton.Margin=new Thickness(0,0,7,0);folderViewButton.ToolTip="Включено: дерево папок. Выключено: единый список и общая сортировка всех клипов.";
+   UpdateFolderViewLabel();
+   filterSlot.Children.Add(filterButton=Btn("",()=>{}));DropLabel(filterButton,"Все клипы");
    BindDropDown(filterButton,()=>{
     var menu=Menu();
     Item(menu,"Все клипы",()=>SetFilter(null,"Все клипы"));
@@ -337,6 +346,17 @@ namespace GameClips {
   void Item(ContextMenu m,string label,Action act,bool enabled=true){
    var i=new MenuItem{Header=label,Style=(Style)Resources[typeof(MenuItem)],IsEnabled=enabled};i.Click+=(s,e)=>act();m.Items.Add(i);
   }
+  void UpdateFolderViewLabel(){
+   folderViewButton.Content="Учитывать папки: "+(groupFolders?"Вкл":"Выкл");
+   folderViewButton.SetResourceReference(Button.BackgroundProperty,groupFolders?"gold":"button");
+   folderViewButton.SetResourceReference(Button.ForegroundProperty,groupFolders?"onAccent":"fg");
+   System.Windows.Automation.AutomationProperties.SetName(folderViewButton,(string)folderViewButton.Content);
+  }
+  void ToggleFolderView(){
+   groupFolders=!groupFolders;UpdateFolderViewLabel();
+   try{File.WriteAllText(viewPath,groupFolders.ToString());}catch(Exception e){Core.Log("Сохранение вида очереди: "+e.Message);}
+   Render();Previews();
+  }
   IEnumerable<Row> ExpandableFolders(){
    return tree.SelectMany(r=>r.Walk(true)).Where(r=>r.Folder&&r.Children.Count>0&&(stateFilter==null||r.Jobs.Any(j=>Row.Matches(j,stateFilter))));
   }
@@ -436,13 +456,14 @@ namespace GameClips {
   void Render(){
    FinishDragSelection();
    var chosen=new HashSet<Job>(Files());var dirs=new HashSet<string>(Selected().Where(x=>x.Folder).Select(x=>x.Dir),StringComparer.OrdinalIgnoreCase);var anchor=selectionAnchor;
-   var estimates=CurrentEstimate();tree=Row.Build(q,stateFilter==null?folded:filterFolded,sort??"Name",desc,estimates.TimeByJob);var rows=tree.SelectMany(x=>x.Visible(stateFilter,filterFolded)).ToList();
+   var estimates=CurrentEstimate();tree=groupFolders?Row.Build(q,stateFilter==null?folded:filterFolded,sort??"Name",desc,estimates.TimeByJob):Row.BuildFlat(q,sort??"Name",desc,estimates.TimeByJob);var rows=tree.SelectMany(x=>x.Visible(stateFilter,filterFolded)).ToList();
    jobRows.Clear();dirRows.Clear();selectionAnchor=null;
    foreach(var r in tree.SelectMany(x=>x.Walk(true))){
     if(r.Folder)dirRows[r.Dir]=r;
     else{jobRows[r.J]=r;if(pictures.ContainsKey(r.J))r.Thumb=pictures[r.J];}
    }
    grid.ItemsSource=rows;
+   var nameColumn=grid.Columns.FirstOrDefault(c=>c.SortMemberPath=="Name");if(nameColumn!=null)nameColumn.Header=groupFolders?"Папка / клип":"Клип";
    foreach(var column in grid.Columns)column.SortDirection=column.SortMemberPath==sort?(ListSortDirection?)(desc?ListSortDirection.Descending:ListSortDirection.Ascending):null;
    foreach(var r in rows)if(r.Folder?dirs.Contains(r.Dir):chosen.Contains(r.J))grid.SelectedItems.Add(r);
    if(anchor!=null)selectionAnchor=rows.FirstOrDefault(r=>r.Folder==anchor.Folder&&(r.Folder?r.Dir==anchor.Dir:r.J==anchor.J));
@@ -489,7 +510,7 @@ namespace GameClips {
    }
   }
   void Start(){busy=true;if(preview!=null)preview.Cancel();cancel=new CancellationTokenSource();Buttons();progress.Set(0,true);}
-  void End(){busy=false;scanning=false;activeJob=null;progress.Set(0,true);try{Save();}catch(Exception e){Error(e.Message);}Render();Previews();}
+  void End(){busy=false;scanning=false;activeJob=null;ApplyQueueProfile(CurrentProfile());progress.Set(0,true);try{Save();}catch(Exception e){Error(e.Message);}Render();Previews();}
   async void Scan(string[] paths){
    if(busy||downloading||paths.Length==0)return;scanning=true;Start();feedback.Text="Поиск клипов…";var ct=cancel.Token;
    try{
@@ -501,11 +522,11 @@ namespace GameClips {
      var j=new Job{Source=p,Id=Guid.NewGuid().ToString("N"),State="Ожидает"};Assign(j,profile);try{j.Before=new FileInfo(p).Length;}catch{}return j;
     }).ToList());
     foreach(string p in paths)if(!q.Roots.Contains(p,StringComparer.OrdinalIgnoreCase))q.Roots.Add(p);
-    q.Jobs.AddRange(found);feedback.Text="Добавлено клипов: "+found.Count;
+    q.Jobs.AddRange(found);ApplyQueueProfile(CurrentProfile());feedback.Text="Добавлено клипов: "+found.Count;
    }catch(OperationCanceledException){feedback.Text="Поиск остановлен";}catch(Exception e){Error(e.Message);}finally{RequestCacheSweep();End();}
   }
   void Remove(List<Job> jobs,Row r){
-   foreach(var j in jobs.ToArray()){q.Jobs.Remove(j);ForgetPicture(j);}
+   foreach(var j in jobs.ToArray()){q.Jobs.Remove(j);Forecast.Forget(j);ForgetPicture(j);}
    RequestCacheSweep();
    if(r!=null)q.Roots.RemoveAll(p=>string.Equals(r.Dir,p,StringComparison.OrdinalIgnoreCase)||Row.Under(p,r.Dir));
    try{Save();}catch(Exception e){Error(e.Message);}Render();Previews();
@@ -521,7 +542,7 @@ namespace GameClips {
        if(preview!=null)preview.Cancel();
        // Any pre-trim compression result is no longer valid for this source.
        // Retain that file on disk and give the new job a unique output name.
-       j.Id=Guid.NewGuid().ToString("N");j.Source=dst;j.Output=null;j.SourceHash=null;j.OutputHash=null;j.Before=bytes;j.After=0;j.Backup=null;j.Target=null;j.Duration=duration;j.State="Ожидает";j.Note="Клип обрезан";ForgetPicture(j);RequestCacheSweep();trimmed=true;
+       Forecast.Forget(j);j.Id=Guid.NewGuid().ToString("N");j.Source=dst;j.Output=null;j.SourceHash=null;j.OutputHash=null;j.Before=bytes;j.After=0;j.Backup=null;j.Target=null;j.Duration=duration;j.State="Ожидает";j.Note="Клип обрезан";ApplyPendingProfile(j,CurrentProfile(),forecastEnabled,forecastMinimum);ForgetPicture(j);RequestCacheSweep();trimmed=true;
        Save();
       }){Owner=this,ShowInTaskbar=false}.ShowDialog();
      }finally{watching=null;playingPreview=false;Buttons();if(trimmed){Render();Previews();}}
@@ -632,9 +653,11 @@ namespace GameClips {
      try{
       await ReleaseThumbnail(j);ct.ThrowIfCancellationRequested();
       if(j.State!="Готов"){
+       bool overrideOnce=forceForecast||(!replace&&j.ForecastSkipped);
        while(true){
         await WaitForPerformance(prefix,ct);
-        bool fast=Core.Fast;int forecastLimit=forecastEnabled?forecastMinimum:0;bool overrideForecast=forceForecast||(!replace&&j.ForecastSkipped);var workMode=effectivePerformance;attemptMode=workMode;
+        var profile=await ResolveProfile(ct);Assign(j,profile);
+        bool fast=profile.ProfileFast??Core.Fast;int forecastLimit=forecastEnabled?forecastMinimum:0;bool overrideForecast=overrideOnce;var workMode=effectivePerformance;attemptMode=workMode;
         using(var attempt=CancellationTokenSource.CreateLinkedTokenSource(ct)){
          var controller=new LivePerformance(workMode);livePerformance=controller;performanceAttempt=attempt;activeClock=Stopwatch.StartNew();activeProgress=0;progress.Set(0,true);
          j.State="Обработка";Save();UpdateRow(j);
@@ -664,9 +687,9 @@ namespace GameClips {
        while(watching==j){feedback.Text=prefix+"Закройте просмотр для замены";await Task.Delay(150,ct);await WaitForPerformance(prefix,ct);}
        string oldKey=ThumbnailCache.TryKey(Row.Current(j));string loadedKey;pictureKeys.TryGetValue(j,out loadedKey);
        replacing=j;var replacementController=new LivePerformance(effectivePerformance);livePerformance=replacementController;try{await Task.Run(()=>Core.ReplaceOriginal(j,ct,()=>Dispatcher.Invoke(new Action(Save)),replacementController));}
-       finally{livePerformance=null;replacing=null;}if(j.State=="Заменён"){ForgetPicture(j);ThumbnailCache.DeleteKey(oldKey);if(loadedKey!=oldKey)ThumbnailCache.DeleteKey(loadedKey);}UpdateRow(j);
+       finally{livePerformance=null;replacing=null;}if(j.State=="Заменён"){Forecast.Forget(j);ForgetPicture(j);ThumbnailCache.DeleteKey(oldKey);if(loadedKey!=oldKey)ThumbnailCache.DeleteKey(loadedKey);}UpdateRow(j);
       }
-     }finally{activeJob=null;activeClock=null;activeProgress=0;activeBytes=0;Buttons();RefreshEstimate();}
+     }finally{activeJob=null;activeClock=null;activeProgress=0;activeBytes=0;ApplyPendingProfile(j,CurrentProfile(),forecastEnabled,forecastMinimum);Save();UpdateRow(j);Buttons();RefreshEstimate();}
     }
     feedback.Text="Завершено   •   "+string.Join("    ",jobs.Where(q.Jobs.Contains).GroupBy(j=>j.State).Select(g=>g.Key+"  "+g.Count()));
    }catch(OperationCanceledException){feedback.Text="Остановлено";}catch(Exception e){Core.Log(e.ToString());feedback.Text="Обработка остановлена";Error(e.Message);}finally{End();}
@@ -714,7 +737,7 @@ namespace GameClips {
     foreach(string file in files){
      if(!Core.IsCandidate(file)||!File.Exists(file)||(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)throw new IOException("Проверьте файл: "+file);
      FileSystem.DeleteFile(file,UIOption.OnlyErrorDialogs,RecycleOption.SendToRecycleBin,UICancelOption.ThrowException);
-     if(!File.Exists(file))foreach(var j in jobs.Where(x=>String.Equals(Row.Current(x),file,StringComparison.OrdinalIgnoreCase))){q.Jobs.Remove(j);ForgetPicture(j);RequestCacheSweep();}
+     if(!File.Exists(file))foreach(var j in jobs.Where(x=>String.Equals(Row.Current(x),file,StringComparison.OrdinalIgnoreCase))){q.Jobs.Remove(j);Forecast.Forget(j);ForgetPicture(j);RequestCacheSweep();}
     }
     if(!busy)feedback.Text="Удалено клипов: "+files.Length;
    }catch(Exception e){Error(e.Message);}finally{
