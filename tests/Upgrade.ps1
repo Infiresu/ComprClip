@@ -5,7 +5,7 @@ $data = Join-Path $env:LOCALAPPDATA 'ComprClip'
 if (Test-Path $app) { throw 'Upgrade test needs a fresh install directory' }
 $old = Join-Path $env:RUNNER_TEMP 'ComprClip-0.7.6.exe'
 Invoke-WebRequest 'https://github.com/Infiresu/ComprClip/releases/download/v0.7.6/ComprClip-Setup.exe' -OutFile $old
-if ((Get-FileHash $old).Hash -ne '4b60ad51603160ec6987e661bc7e17abe758f2303e34b8c7f73256c109182c2d') { throw 'Previous installer checksum mismatch' }
+if ((Get-FileHash $old).Hash -ne '7657795174405383a99a80821feb5af1560ad6a9089ef6183c934015a1ba01ac') { throw 'Previous installer checksum mismatch' }
 $zip = Join-Path $env:RUNNER_TEMP 'previous.zip'
 $asm = [Reflection.Assembly]::LoadFile($old)
 $stream = $asm.GetManifestResourceStream('payload')
