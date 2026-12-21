@@ -127,7 +127,7 @@ namespace GameClips {
   void Error(string s){MessageBox.Show(this,s,"ComprClip",MessageBoxButton.OK,MessageBoxImage.Warning);}
   void Save(){Core.Save(q);}
   public MainForm(){
-   Title="ComprClip 0.7.6";ShowInTaskbar=true;Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
+   Title="ComprClip 0.7.7";ShowInTaskbar=true;Width=Math.Min(1440,SystemParameters.WorkArea.Width);Height=Math.Min(850,SystemParameters.WorkArea.Height);MinWidth=860;MinHeight=520;
    SourceInitialized+=(s,e)=>ApplyMinimumSize();LocationChanged+=(s,e)=>ApplyMinimumSize();
    using(var stream=Resource("Main"))root=(Grid)XamlReader.Load(stream);var shell=new Grid();shell.Children.Add(root);Content=shell;
    Get<Image>("Logo").Source=Icon;

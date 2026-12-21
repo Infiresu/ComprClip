@@ -255,6 +255,65 @@ namespace GameClips {
    if(m.Audio.Count==0)return "";
    return Run(FFmpeg,new[]{"-hide_banner","-v","error","-xerror","-nostdin","-i",p,"-map","0:a","-c","copy","-f","streamhash","-hash","sha256","-"},c,null,true,live).Trim().Replace("\r","");
   }
+  // Some ShadowPlay MP4s assign the last AAC packet a duration much longer
+  // than its decoded 1024 samples, extending the track to the video end.
+  // A muxer may normalize this tail without changing any audible samples.
+  sealed class AudioPacketClock{
+   public double Pts,Dts,Duration;
+   public long Size;
+  }
+  static List<AudioPacketClock> ReadAudioClock(string path,int index,CancellationToken c,LivePerformance live){
+   string result=Run(FFprobe,new[]{"-v","error","-select_streams",index.ToString(CultureInfo.InvariantCulture),"-show_packets","-show_entries","packet=pts_time,dts_time,duration_time,size","-of","compact=p=0:nk=0","-i",path},c,null,true,live);
+   var packets=new List<AudioPacketClock>();
+   foreach(string line in result.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)){
+    c.ThrowIfCancellationRequested();
+    var fields=new Dictionary<string,string>();
+    foreach(string field in line.Split('|')){
+     int eq=field.IndexOf('=');if(eq>0)fields[field.Substring(0,eq)]=field.Substring(eq+1);
+    }
+    double pts,dts,duration;long size;string value;
+    if(!fields.TryGetValue("pts_time",out value)||!Double.TryParse(value,NumberStyles.Float,CultureInfo.InvariantCulture,out pts)||
+       !fields.TryGetValue("dts_time",out value)||!Double.TryParse(value,NumberStyles.Float,CultureInfo.InvariantCulture,out dts)||
+       !fields.TryGetValue("duration_time",out value)||!Double.TryParse(value,NumberStyles.Float,CultureInfo.InvariantCulture,out duration)||
+       !fields.TryGetValue("size",out value)||!Int64.TryParse(value,NumberStyles.Integer,CultureInfo.InvariantCulture,out size)||
+       Double.IsNaN(pts)||Double.IsInfinity(pts)||Double.IsNaN(dts)||Double.IsInfinity(dts)||Double.IsNaN(duration)||Double.IsInfinity(duration)||duration<=0||size<=0)
+     throw new IOException("Недоступны точные временные метки AAC");
+    packets.Add(new AudioPacketClock{Pts=pts,Dts=dts,Duration=duration,Size=size});
+   }
+   return packets;
+  }
+  static string TrackHash(string file,int index,bool decoded,CancellationToken c,LivePerformance live){
+   return Run(FFmpeg,new[]{"-hide_banner","-v","error","-xerror","-nostdin","-i",file,"-map","0:"+index.ToString(CultureInfo.InvariantCulture),"-c:a",decoded?"pcm_f32le":"copy","-f","streamhash","-hash","sha256","-"},c,null,true,live).Trim().Replace("\r","");
+  }
+  public static bool AudioTailMatches(string source,string output,Media a,Media b,int i,CancellationToken c,LivePerformance live=null){
+   var x=a.Streams[i];var y=b.Streams[i];
+   double da=Num(S(x,"duration")),db=Num(S(y,"duration")),rate=Num(S(x,"sample_rate"));
+   const double epsilon=.001;
+   // Narrow exception: AAC-LC, same sample rate, shorter output metadata only.
+   if(S(x,"codec_name")!="aac"||S(y,"codec_name")!="aac"||S(x,"profile")!="LC"||S(y,"profile")!="LC"||rate<=0||rate!=Num(S(y,"sample_rate"))||da-db<=.10)return false;
+   int ai,bi;
+   if(!Int32.TryParse(S(x,"index"),out ai)||!Int32.TryParse(S(y,"index"),out bi))return false;
+   var p=ReadAudioClock(source,ai,c,live);var q=ReadAudioClock(output,bi,c,live);
+   if(p.Count==0||p.Count!=q.Count)return false;
+   double av=Num(S(a.Video,"start_time")),bv=Num(S(b.Video,"start_time"));
+   for(int k=0;k<p.Count;k++){
+    var u=p[k];var v=q[k];
+    if(u.Size!=v.Size||Math.Abs((u.Pts-av)-(v.Pts-bv))>epsilon||Math.Abs((u.Dts-av)-(v.Dts-bv))>epsilon)return false;
+    if(k<p.Count-1&&Math.Abs(u.Duration-v.Duration)>epsilon)return false;
+   }
+   var last=p[p.Count-1];var end=q[q.Count-1];
+   // The entire metadata discrepancy must be attributable to the final packet.
+   if(Math.Abs(end.Duration-1024/rate)>epsilon||last.Duration-end.Duration<=.10||
+      Math.Abs((da-db)-(last.Duration-end.Duration))>2*epsilon)return false;
+   string raw=TrackHash(source,ai,false,c,live);
+   if(raw.Length==0||raw!=TrackHash(output,bi,false,c,live))return false;
+   string pcm=TrackHash(source,ai,true,c,live);
+   if(pcm.Length==0||pcm!=TrackHash(output,bi,true,c,live))return false;
+   Log("AAC: подтверждено только изменение длительности последнего пакета, дорожка "+i+"; "+
+       da.ToString("F6",CultureInfo.InvariantCulture)+" -> "+db.ToString("F6",CultureInfo.InvariantCulture)+
+       " с; "+p.Count+" пакетов, временные метки, SHA-256 AAC и декодированного PCM совпадают");
+   return true;
+  }
   public static bool IsCandidate(string p){
    string f=Path.GetFileName(p);if(f.IndexOf(".__gcc_",StringComparison.OrdinalIgnoreCase)>=0)return false;
    return new[]{".mp4",".mkv",".mov",".avi",".m4v",".ts",".webm"}.Contains(Path.GetExtension(p).ToLowerInvariant());
@@ -313,7 +372,7 @@ namespace GameClips {
    }
    a.AddRange(new[]{"-movflags","+faststart","-progress","pipe:1","-nostats","-f","mp4",dst});return a;
   }
-  public static void Validate(Media a,Media b,string codec){
+  public static void Validate(Media a,Media b,string codec,Func<int,bool> verifyAudioTail=null){
    if(S(b.Video,"codec_name")!=(codec=="AV1"?"av1":"hevc"))throw new IOException("Другой выходной кодек");
    if(a.Streams.Count!=b.Streams.Count)throw new IOException("Потеря медиапотоков");
    foreach(string k in new[]{"width","height","sample_aspect_ratio","color_range","color_space","color_transfer","color_primaries"}){
@@ -332,7 +391,8 @@ namespace GameClips {
     if(S(x,"codec_type")=="audio"){
      foreach(string k in new[]{"codec_name","sample_rate","channels","channel_layout"})if(S(x,k)!=S(y,k))throw new IOException("Аудиодорожка "+i+": не совпадает "+k);
      double da=Num(S(x,"duration")),db=Num(S(y,"duration"));
-     if(da>0&&db>0&&Math.Abs(da-db)>.10)throw new IOException("Изменилась длительность аудиодорожки "+i);
+     if(da>0&&db>0&&Math.Abs(da-db)>.10&&(verifyAudioTail==null||!verifyAudioTail(i)))
+      throw new IOException("Изменилась длительность аудиодорожки "+i+": "+da.ToString("F6",CultureInfo.InvariantCulture)+" -> "+db.ToString("F6",CultureInfo.InvariantCulture)+" с");
      double sa=Num(S(x,"start_time"))-Num(S(a.Video,"start_time")),sb=Num(S(y,"start_time"))-Num(S(b.Video,"start_time"));
      if(Math.Abs(sa-sb)>.10)throw new IOException("Изменилось относительное начало аудиодорожки "+i);
     }
@@ -408,7 +468,10 @@ namespace GameClips {
     Run(FFmpeg,new[]{"-hide_banner","-v","error","-xerror","-err_detect","explode","-nostdin","-i",partial,"-map","0:v","-map","0:a?","-fps_mode","passthrough","-progress","pipe:1","-nostats","-f","null","-"},c,line=>{
      if(line.StartsWith("frame=")){int.TryParse(line.Substring(6).Trim(),out decoded);status("Проверка всех кадров",80+Math.Min(12,12.0*decoded/Math.Max(1,encoded)));}
     },true,live,true);
-    n.Video["nb_read_frames"]=decoded.ToString();Validate(m,n,j.Codec);
+    n.Video["nb_read_frames"]=decoded.ToString();Validate(m,n,j.Codec,i=>{
+     status("Проверка временных меток и содержимого аудиодорожки "+i,93);
+     return AudioTailMatches(j.Source,partial,m,n,i,c,live);
+    });
     status("Проверка неизменности аудио и исходника",94);
     if(AudioHash(partial,n,c,live)!=ah)throw new IOException("Контрольные суммы аудиопакетов различаются");
     if(Hash(j.Source,c,live)!=j.SourceHash||File.GetLastWriteTimeUtc(j.Source).Ticks!=j.Modified)throw new IOException("Исходник изменился");

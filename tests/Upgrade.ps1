@@ -1,10 +1,10 @@
-# Runs only in the clean CI user profile. Exercise a real 0.7.5 -> 0.7.6 upgrade.
+# Runs only in the clean CI user profile. Exercise a real 0.7.6 -> 0.7.7 upgrade.
 $ErrorActionPreference = 'Stop'
 $app = Join-Path $env:LOCALAPPDATA 'Programs/ComprClip/app'
 $data = Join-Path $env:LOCALAPPDATA 'ComprClip'
 if (Test-Path $app) { throw 'Upgrade test needs a fresh install directory' }
-$old = Join-Path $env:RUNNER_TEMP 'ComprClip-0.7.5.exe'
-Invoke-WebRequest 'https://github.com/Infiresu/ComprClip/releases/download/v0.7.5/ComprClip-Setup.exe' -OutFile $old
+$old = Join-Path $env:RUNNER_TEMP 'ComprClip-0.7.6.exe'
+Invoke-WebRequest 'https://github.com/Infiresu/ComprClip/releases/download/v0.7.6/ComprClip-Setup.exe' -OutFile $old
 if ((Get-FileHash $old).Hash -ne '4b60ad51603160ec6987e661bc7e17abe758f2303e34b8c7f73256c109182c2d') { throw 'Previous installer checksum mismatch' }
 $zip = Join-Path $env:RUNNER_TEMP 'previous.zip'
 $asm = [Reflection.Assembly]::LoadFile($old)
@@ -40,11 +40,11 @@ try {
     throw 'Upgrade did not finish'
   }
   $version = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $app 'ComprClip.exe')).Version.ToString()
-  if ($version -ne '0.7.6.0') { throw "Unexpected installed version: $version" }
+  if ($version -ne '0.7.7.0') { throw "Unexpected installed version: $version" }
   if ((Get-Content $sentinel) -ne 'Keep user data' -or -not (Test-Path (Join-Path $data 'queue.json'))) { throw 'User data lost' }
-  if ((Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/ComprClip').DisplayVersion -ne '0.7.6') { throw 'Uninstall registration was not updated' }
+  if ((Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/ComprClip').DisplayVersion -ne '0.7.7') { throw 'Uninstall registration was not updated' }
   if ((Get-Content $prefs -Raw) -ne $beforePrefs) { throw 'Existing encoder settings changed during upgrade' }
-  Write-Host 'Passed: actual v0.7.5 -> v0.7.6 upgrade, inherited old working directory, waiting for old GUI, preserving data'
+  Write-Host 'Passed: actual v0.7.6 -> v0.7.7 upgrade, inherited old working directory, waiting for old GUI, preserving data'
 } finally {
   if (-not $p.HasExited) { $p.Kill() }
   if ($installer -and -not $installer.HasExited) { $installer.Kill() }

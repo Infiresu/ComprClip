@@ -32,6 +32,30 @@ class PlaybackTest{
  static string Streams(string file,string map){
   return Core.Run(Core.FFmpeg,new[]{"-nostdin","-v","error","-i",file,"-map",map,"-c","copy","-f","streamhash","-hash","sha256","-"},CancellationToken.None);
  }
+ static void TestAudioTail(){
+  var ct=CancellationToken.None;
+  Core.Run(Core.FFmpeg,new[]{"-nostdin","-v","error","-y","-f","lavfi","-i","testsrc2=size=128x96:rate=30:duration=3","-f","lavfi","-i","sine=frequency=440:sample_rate=48000:duration=2","-f","lavfi","-i","sine=frequency=880:sample_rate=48000:duration=2","-map","0:v","-map","1:a","-map","2:a","-c:v","libx264","-preset","ultrafast","-c:a","aac","audio-tail-base.mp4"},ct);
+  var baseMedia=Core.Probe("audio-tail-base.mp4",ct);
+  string last=(Int32.Parse(Core.S(baseMedia.Audio[0],"nb_frames"))-1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+  foreach(var pair in new[]{new[]{"audio-tail-base.mp4","audio-tail-long.mp4","12000"},new[]{"audio-tail-long.mp4","audio-tail-normal.mp4","1024"}})
+   Core.Run(Core.FFmpeg,new[]{"-nostdin","-v","error","-y","-i",pair[0],"-map","0","-c","copy","-bsf:a","setts=duration='if(eq(N,"+last+"),"+pair[2]+",DURATION)'",pair[1]},ct);
+  var a=Core.Probe("audio-tail-long.mp4",ct,true);
+  var b=Core.Probe("audio-tail-normal.mp4",ct,true);
+  Require(Core.Num(Core.S(a.Audio[0],"duration"))-Core.Num(Core.S(b.Audio[0],"duration"))>.10,"Audio regression fixture did not reproduce duration mismatch");
+  a.Video["codec_name"]="hevc";b.Video["codec_name"]="hevc"; // video packet data is unchanged by these remuxes
+  bool rejected=false;try{Core.Validate(a,b,"HEVC");}catch(IOException){rejected=true;}
+  Require(rejected,"Old strict verifier must reject this fixture");
+  Core.Validate(a,b,"HEVC",i=>Core.AudioTailMatches("audio-tail-long.mp4","audio-tail-normal.mp4",a,b,i,ct));
+  Require(Streams("audio-tail-long.mp4","0:a")==Streams("audio-tail-normal.mp4","0:a"),"AAC payload not identical");
+  Core.Run(Core.FFmpeg,new[]{"-nostdin","-v","error","-y","-i","audio-tail-normal.mp4","-map","0","-c","copy","-bsf:a","setts=pts=PTS+240:dts=DTS+240","audio-tail-shifted.mp4"},ct);
+  var shifted=Core.Probe("audio-tail-shifted.mp4",ct);
+  Require(!Core.AudioTailMatches("audio-tail-long.mp4","audio-tail-shifted.mp4",a,shifted,1,ct),"Shifted AAC timeline accepted");
+  Core.Run(Core.FFmpeg,new[]{"-nostdin","-v","error","-y","-i","audio-tail-normal.mp4","-map","0:v","-map","0:a:1","-map","0:a:0","-c","copy","audio-tail-swapped.mp4"},ct);
+  var swapped=Core.Probe("audio-tail-swapped.mp4",ct);
+  Require(!Core.AudioTailMatches("audio-tail-long.mp4","audio-tail-swapped.mp4",a,swapped,1,ct),"Different AAC content accepted");
+  Console.WriteLine("Passed: AAC last-packet duration normalization, unchanged packet/PCM hashes and sync, rejection of shifted/swapped tracks");
+  foreach(string path in new[]{"audio-tail-base.mp4","audio-tail-long.mp4","audio-tail-normal.mp4","audio-tail-shifted.mp4","audio-tail-swapped.mp4"})File.Delete(path);
+ }
  static void TestLiveSwitch(string input){
   // One running process, two directions plus balanced mode. A slower software
   // encode ensures enough decoded frames remain to observe each acknowledgement.
@@ -147,6 +171,7 @@ class PlaybackTest{
  [STAThread] static void Main(string[] args){
   if(args.Length==3&&args[0]=="--worker-parent"){TestWorkerParent(args[1],args[2]);return;}
   Core.Tools();
+  TestAudioTail();
   var ct=CancellationToken.None;
   var media=Core.Probe(args[0],ct);
   var job=new Job{Source=args[0],Codec="HEVC",CQ=22,Preset="p7"};
